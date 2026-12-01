@@ -4,7 +4,133 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.5.0]
+
+### Added
+- **Test a rule before you save it.** Each rule card has a **Test** button
+  next to **Run**. It checks the rule's folders without moving, tagging, or
+  deleting mail. It reports how many messages match and lists sample subjects,
+  senders, folders, and dates.
+- **Last-run status on each rule card.** A card shows when the rule last ran
+  and how many messages it matched, also when the card is collapsed. It shows a
+  warning if the last run had errors. If a condition needs a permission that
+  you haven't allowed, the card says that the condition can't match and shows
+  a button that asks for the permission. **Test** shows the same warning next
+  to its count.
+- **Reorder, duplicate, and search rules.** **↑** and **↓** change the order
+  that rules run in, **Duplicate** copies a rule, and **Filter rules…**
+  searches a long list of rules.
+- **Stop running later rules on matched messages.** With this option on, a
+  later rule doesn't act on a message that matches the rule. Before a later
+  rule acts on a message, the add-on checks it against each earlier rule that
+  has the option on and watches the same folder. The check also runs when the
+  later rule runs alone, through its own schedule or its **Run** button, and
+  for mail that the earlier rule didn't scan in that run. If the add-on can't
+  read a message to make the check, the later rule leaves the message alone
+  and checks it again in the next run. **Test** doesn't make this check, so it
+  counts such a message as a match.
+- **Custom header conditions.** Choose **Custom header…** in a condition and
+  enter a header name, such as `List-Unsubscribe`, `X-Spam-Status`, or
+  `Return-Path`. The add-on downloads the message headers to read it, as it
+  does for `Reply-To` and `List-Id`.
+- **Message size and "to or cc" conditions.** A size condition matches mail
+  larger or smaller than a number of KB or MB. A "to or cc" condition matches a
+  recipient in `To` or `Cc`, including the address book and display-name
+  checks. Neither condition downloads anything.
+- **Remove tag and Clear all tags actions.** A rule can remove one tag or every
+  tag from matched mail. A rule clears and removes tags before it adds tags or
+  moves the message, so the order of the action rows doesn't matter.
+- **Import of Thunderbird's own filters (`msgFilterRules.dat`).** **Import…**
+  accepts a Thunderbird filter file as well as a JSON backup. It converts the
+  supported conditions and actions, including **Stop execution**, and stages
+  the rules for review. It skips a filter when a conversion would change which
+  mail the filter matches or where that mail goes, or would drop an action
+  from a filter that moves or deletes mail. It reports `is`, `isn't`,
+  `begins with`, and `ends with` on `From`, `To`, and `Cc`, because Thunderbird
+  compares them with each address and a condition here compares the whole
+  header. It turns off a filter that Thunderbird runs only manually, after
+  sending, or before archiving.
+- **Right-click → "Create rule from this message…".** The command opens the
+  options page with a draft rule filled in from the message's folder and its
+  `List-Id`, `From`, or `Subject`. You choose an action and save.
+- **Backups that work on another computer.** An export records the folder path
+  and a hash of the account name for each folder. An import on another computer
+  reconnects each folder in the same account. The backup doesn't contain
+  account names.
+
+### Changed
+- **Shared reads and a 20-second read budget.** Rules in one run share each
+  header and body read. Reads stop after 20 seconds of read time in one run.
+  The next run continues after the last message checked, so a large folder
+  finishes over several runs. This also holds for **Run** and **Run all rules
+  now**: the timer continues their scan of the whole folder.
+- **Narrower queries for rules that require all conditions.** Thunderbird
+  filters by read status, star, and required tags before the add-on checks
+  each message.
+- **A text condition with a blank value never matches.** Every text contains
+  the empty text, so `contains` with an empty value box matched every message,
+  and a rule that matches any condition then acted on the whole folder. A
+  regex that isn't valid never matches either, also when the condition is
+  negated. **Save** names both cases. `is` with a blank value still means that
+  the field is empty.
+- **Run all rules now asks you to save first.** The run uses the saved rules,
+  so the button refuses while a rule card has unsaved changes, as **Run** on
+  one rule does.
+- **An import skips a rule that loses an action.** When an action can't be
+  imported and the rest of the rule still moves or deletes mail, the import
+  skips the rule and says so. It reports a regex that isn't valid.
+- **An import names the settings it replaces.** A JSON backup also holds the
+  run interval, the Advanced settings, and the protected domains. The import
+  replaced them without a message. It replaces only a setting that differs
+  from the page, and the status lists each one, so you can check it before
+  you save.
+- **The diagnostics report hides rule names.** A rule made with **Create rule
+  from this message…** is named after the sender or the subject, so a rule
+  name can hold an address. Without **Include rule values**, the report shows
+  each rule as its position and the first 8 characters of its id, and the log
+  lines show the same id. It hides the folder in a log line about a failed
+  scan too. This also holds for log lines written by an earlier version.
+- **The diagnostics log shows where a run spends its time.** The line that
+  ends a run gives the run time, the number of header and body reads, their
+  total time, the slowest read, and how many reads got no answer or were
+  skipped. The line of each rule gives its read time. A read that gets no
+  answer names the account. A run of 30 seconds or longer is logged as a
+  warning, also for a rule on its own schedule.
+
+### Fixed
+- **A header line named `Headers` doesn't hide the other headers.** A
+  message with such a line read as if it had no other header, so a negated
+  header condition could match it.
+- **A scheduled scan covers all the mail from the last run on.** After a
+  pause longer than the 30-day lookback, the scan started 30 days back and
+  passed over the mail before that. This affected a rule on a monthly
+  schedule, and any rule after Thunderbird was closed for more than 30 days.
+- **A folder that no longer exists stays in the rule.** After a folder was
+  deleted or renamed, the options page showed the first folder of the list as
+  the destination of a move or copy action, and **Save** stored it. The page
+  also dropped a missing source folder. Such a folder is listed under
+  **Folders not found**, and **Save** keeps it until you choose another.
+- **Every control on the options page has a name for screen readers.** 19
+  controls had none, among them the field, operator, and value of a condition,
+  the action list, and the **×** buttons.
+- **Subfolders of a Trash folder are left out.** A rule that includes
+  subfolders skipped a Trash folder nested under its folder, but scanned the
+  folders inside that Trash.
+- **A header read that fails with an error skips the message.** Only a timeout
+  skipped it. After an error, the rule checked the message with blank headers,
+  so a negated header condition could match mail it never read. The run also
+  keeps the scan watermark, so the next run reads the message again.
+- **A copy rule copies each message one time.** A copy leaves the original in
+  the source folder, so later scans found the message and copied it again. Each
+  rule remembers up to 50,000 copied messages for each destination folder, as
+  hashed keys. Past that number, it checks the destination folder before each
+  copy. If the add-on can't load these keys, it skips the rules that copy in
+  that run.
+- **Tag and mark actions run in groups of 25 and continue after a failed
+  message.** They sent every update at the same time, and one failure stopped
+  the action. A message whose update fails is left out of the rule's later
+  actions, so a rule never moves it untagged. **Mark as not junk** also marks
+  mail that has no junk status.
 
 ## [0.4.4]
 

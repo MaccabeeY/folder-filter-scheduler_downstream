@@ -104,11 +104,11 @@
     "description": "Heading of the section with the diagnostics report."
   },
   "diag_hint": {
-    "message": "If something does not behave as expected, send this report along with your message. It lists your Thunderbird version, the shape of each rule, and what recent runs did. Addresses, domains, patterns and folder names are left out unless you tick the box below. What you see here is exactly what will be shared.",
+    "message": "If something does not behave as expected, send this report along with your message. It lists your Thunderbird version, the shape of each rule, and what recent runs did. Addresses, domains, patterns, folder names and rule names are left out unless you tick the box below. What you see here is exactly what will be shared.",
     "description": "Explanation of the diagnostics report. The report itself stays in English."
   },
   "diag_includeValues": {
-    "message": "Include rule values (addresses, domains, patterns, folders)",
+    "message": "Include rule values (addresses, domains, patterns, folders, rule names)",
     "description": "Checkbox that adds the values of each rule to the diagnostics report."
   },
   "diag_copy": {
@@ -1586,5 +1586,429 @@
   "confirm_readFailed": {
     "message": "Could not read the selection: $1",
     "description": "Shown in the Add spam domains window. $1 is the error message, in English."
+  },
+  "menu_createRule": {
+    "message": "Create rule from this message…",
+    "description": "Entry in the right-click menu of the message list that opens settings with a new draft rule pre-filled from the selected message."
+  },
+  "options_importTitle": {
+    "message": "Import Folder Filter Scheduler backups (.json) or Thunderbird msgFilterRules.dat files",
+    "description": "Tooltip on the Import button on the options page."
+  },
+  "field_to_cc": {
+    "message": "to or cc",
+    "description": "Condition field: matches any recipient in either the To or Cc header."
+  },
+  "field_custom_header": {
+    "message": "Custom header…",
+    "description": "Choice in the condition field list that lets the user type any email header name, such as List-Unsubscribe or X-Spam-Status."
+  },
+  "field_size": {
+    "message": "size",
+    "description": "Condition field: the size of the message in KB or MB."
+  },
+  "op_largerThan": {
+    "message": "larger than",
+    "description": "Condition operator for the size field: \"size larger than 5 MB\"."
+  },
+  "op_smallerThan": {
+    "message": "smaller than",
+    "description": "Condition operator for the size field: \"size smaller than 500 KB\"."
+  },
+  "op_sizeOnly": {
+    "message": "$1 (size field only)",
+    "description": "Grayed-out operator. $1 is the operator, such as \"larger than\"."
+  },
+  "op_sizeOnlyReason": {
+    "message": "Works only with the size field.",
+    "description": "Tooltip of a grayed-out operator."
+  },
+  "cond_customHeaderPlaceholder": {
+    "message": "e.g. List-Unsubscribe",
+    "description": "Gray text in the empty custom header name box of a condition. Keep List-Unsubscribe."
+  },
+  "cond_customHeaderLabel": {
+    "message": "Custom header name",
+    "description": "Accessible name of the custom header input box."
+  },
+  "cond_customHeaderHint": {
+    "message": "Enter any email header name, such as <code>List-Unsubscribe</code>, <code>X-Spam-Status</code>, or <code>Return-Path</code>. To read it, the add-on downloads the headers of each message, so this check is slower than the built-in fields.",
+    "description": "Explanation under a custom header condition. Keep the header names inside <code>…</code> as is."
+  },
+  "cond_sizeUnitLabel": {
+    "message": "Size unit",
+    "description": "Accessible name of the KB / MB selector on a size condition."
+  },
+  "action_removeTag": {
+    "message": "Remove tag…",
+    "description": "Action in the list. The ellipsis means a tag list follows."
+  },
+  "action_removeTagHint": {
+    "message": "Removes one of your Thunderbird tags without disturbing any other tags on the message.",
+    "description": "Hint under the Remove tag action."
+  },
+  "action_clearTags": {
+    "message": "Clear all tags",
+    "description": "Action in the list."
+  },
+  "action_clearTagsHint": {
+    "message": "Removes every tag from matching messages without moving them.",
+    "description": "Hint under the Clear all tags action."
+  },
+  "summary_size": {
+    "message": "$1 $2 $3 $4",
+    "description": "A size condition in the summary of a folded rule: \"size larger than 5 MB\". $1 is the field, $2 the operator, $3 the number, $4 the unit (KB or MB)."
+  },
+  "summary_removeTagAction": {
+    "message": "Remove tag $1",
+    "description": "The remove-tag action in the summary of a folded rule. $1 is the tag name."
+  },
+  "reject_size": {
+    "message": "size condition needs a positive number (got \"$1\")",
+    "description": "A correction listed after Saved. $1 is the text typed in the size box."
+  },
+  "reject_sizeEmpty": {
+    "message": "size condition needs a positive number (got nothing)",
+    "description": "A correction listed after Saved, for an empty size box."
+  },
+  "reject_customHeader": {
+    "message": "custom header name \"$1\" is not valid",
+    "description": "A correction listed after Saved when a custom header name is invalid. $1 is what was typed."
+  },
+  "reject_customHeaderEmpty": {
+    "message": "custom header condition has no header name",
+    "description": "A correction listed after Saved when a custom header name is blank."
+  },
+  "import_sizeValue": {
+    "message": "$1: size needs a positive number in KB or MB",
+    "description": "Import problem. $1 says which condition."
+  },
+  "import_unknownActionFolder": {
+    "message": "$1: destination folder for \"$2\" is not in this profile, rule skipped",
+    "description": "Import problem. $1 says which rule, $2 is an action id such as move or copy."
+  },
+  "import_tbNoFilters": {
+    "message": "No Thunderbird filters found in this file",
+    "description": "Import problem when a msgFilterRules.dat file contains no filter entries."
+  },
+  "import_tbMatchAllUnsupported": {
+    "message": "$1: \"Match all messages\" filters are not supported, rule skipped",
+    "description": "Import problem for a Thunderbird filter whose condition is ALL. $1 says which rule."
+  },
+  "import_tbBadCondition": {
+    "message": "$1: could not read the filter condition, rule skipped",
+    "description": "Import problem for a malformed Thunderbird filter condition. $1 says which rule."
+  },
+  "import_tbMixedLogic": {
+    "message": "$1: mixed AND/OR conditions were simplified to one match mode, review before saving",
+    "description": "Import warning when a Thunderbird filter mixes AND and OR. $1 says which rule."
+  },
+  "import_tbUnsupportedCondition": {
+    "message": "$1: unsupported Thunderbird condition \"$2\", dropped",
+    "description": "Import problem. $1 says which condition, $2 names the Thunderbird condition."
+  },
+  "import_tbBookMappedAll": {
+    "message": "$1: address book mapped to All address books, review before saving",
+    "description": "Import note when a Thunderbird address-book filter is imported. $1 says which condition."
+  },
+  "import_tbMissingFolder": {
+    "message": "$1: destination folder \"$3\" for \"$2\" was not found, rule skipped",
+    "description": "Import problem when a Thunderbird Move/Copy folder URI does not match any folder in this profile. $1 says which rule, $2 is the Thunderbird action name, $3 is the folder path."
+  },
+  "import_tbUnsupportedAction": {
+    "message": "$1: unsupported Thunderbird action \"$2\", dropped",
+    "description": "Import problem. $1 says which rule, $2 is the Thunderbird action name."
+  },
+  "status_notSavedCustomHeader": {
+    "message": "Not saved: enter a valid header name for “$1” (letters, digits, and hyphens, e.g. List-Unsubscribe).",
+    "description": "Status when Save is refused because a custom header name is empty or invalid. $1 is the rule name."
+  },
+  "status_importRemapped_one": {
+    "message": "Reconnected $1 folder from another profile.",
+    "description": "Added to the status after Import when portable folder paths matched folders in this profile. $1 is the number of folders."
+  },
+  "status_importRemapped_other": {
+    "message": "Reconnected $1 folders from another profile.",
+    "description": "Added to the status after Import when portable folder paths matched folders in this profile. $1 is the number of folders."
+  },
+  "status_importTbPickFolders": {
+    "message": "Choose the folders each rule should watch before saving.",
+    "description": "Added to the status after importing rules from Thunderbird msgFilterRules.dat."
+  },
+  "status_draftCreated": {
+    "message": "Draft rule created from the selected message. Pick an action and press Save.",
+    "description": "Status shown on the options page when opened via Create rule from this message."
+  },
+  "options_filterRules": {
+    "message": "Filter rules…",
+    "description": "Placeholder and label for the search box above the rules list."
+  },
+  "options_filterNoMatches": {
+    "message": "No rules match",
+    "description": "Shown next to the rule filter box when no rule matches the search."
+  },
+  "options_filterShowing": {
+    "message": "Showing $1 of $2 rules",
+    "description": "Shown next to the rule filter box. $1 is matching rule count, $2 is total rule count."
+  },
+  "rule_moveUp": {
+    "message": "Move rule up",
+    "description": "Tooltip and accessible label for the button that moves a rule earlier in execution order."
+  },
+  "rule_moveDown": {
+    "message": "Move rule down",
+    "description": "Tooltip and accessible label for the button that moves a rule later in execution order."
+  },
+  "rule_duplicate": {
+    "message": "Duplicate",
+    "description": "Button on a rule card that creates an unsaved copy of the rule."
+  },
+  "rule_duplicateTitle": {
+    "message": "Create a copy of this rule",
+    "description": "Tooltip on the Duplicate button of a rule card."
+  },
+  "rule_copyName": {
+    "message": "$1 (copy)",
+    "description": "Default name for a duplicated rule. $1 is the original rule name."
+  },
+  "rule_test": {
+    "message": "Test",
+    "description": "Button on a rule card that runs a dry run without modifying any messages."
+  },
+  "rule_testTitle": {
+    "message": "Preview which messages match without moving, tagging, or deleting anything",
+    "description": "Tooltip on the Test button of a rule card."
+  },
+  "rule_stopProcessing": {
+    "message": "Stop running later rules on matched messages",
+    "description": "Checkbox on a rule card that stops subsequent rules in the same run from acting on messages matched by this rule."
+  },
+  "summary_stopProcessing": {
+    "message": "stop later rules",
+    "description": "Shown in a collapsed rule summary when the rule stops later rules from running on matched messages."
+  },
+  "meta_justNow": {
+    "message": "just now",
+    "description": "Relative time for a rule that ran less than a minute ago, used inside meta_lastRan."
+  },
+  "meta_minutesAgo_one": {
+    "message": "$1 min ago",
+    "description": "Relative time in minutes, used inside meta_lastRan. $1 is the number of minutes."
+  },
+  "meta_minutesAgo_other": {
+    "message": "$1 min ago",
+    "description": "Relative time in minutes, used inside meta_lastRan. $1 is the number of minutes."
+  },
+  "meta_hoursAgo_one": {
+    "message": "$1 hr ago",
+    "description": "Relative time in hours, used inside meta_lastRan. $1 is the number of hours."
+  },
+  "meta_hoursAgo_other": {
+    "message": "$1 hr ago",
+    "description": "Relative time in hours, used inside meta_lastRan. $1 is the number of hours."
+  },
+  "meta_daysAgo_one": {
+    "message": "$1 day ago",
+    "description": "Relative time in days, used inside meta_lastRan. $1 is the number of days."
+  },
+  "meta_daysAgo_other": {
+    "message": "$1 days ago",
+    "description": "Relative time in days, used inside meta_lastRan. $1 is the number of days."
+  },
+  "meta_lastRan": {
+    "message": "Last ran $1",
+    "description": "Status line on a rule card. $1 is a relative time such as \"8 min ago\" or \"just now\"."
+  },
+  "meta_neverRan": {
+    "message": "Never run yet",
+    "description": "Status line on a rule card that has not run yet."
+  },
+  "meta_matched_one": {
+    "message": "$1 matched",
+    "description": "Matched message count on a rule card status line. $1 is the count."
+  },
+  "meta_matched_other": {
+    "message": "$1 matched",
+    "description": "Matched message count on a rule card status line. $1 is the count."
+  },
+  "meta_actioned_one": {
+    "message": "$1 actioned",
+    "description": "Actioned message count on a rule card status line when it differs from matched count. $1 is the count."
+  },
+  "meta_actioned_other": {
+    "message": "$1 actioned",
+    "description": "Actioned message count on a rule card status line when it differs from matched count. $1 is the count."
+  },
+  "meta_warnErrors": {
+    "message": "Last run had errors",
+    "description": "Warning badge on a rule card when the most recent run failed or skipped unreadable messages."
+  },
+  "meta_warnBookAccess": {
+    "message": "Address book conditions can't match until you allow address book access",
+    "description": "Warning badge on a rule card when an address-book condition lacks permission."
+  },
+  "meta_warnDnsAccess": {
+    "message": "DKIM and DMARC conditions can't match until you allow DNS server access",
+    "description": "Warning badge on a rule card when an authentication condition lacks DNS host permission."
+  },
+  "test_close": {
+    "message": "Close preview",
+    "description": "Tooltip and label on the close button of the dry-run preview panel."
+  },
+  "test_running": {
+    "message": "Testing… (no mail will be changed)",
+    "description": "Shown inside the dry-run preview panel while scanning."
+  },
+  "test_summary_one": {
+    "message": "Dry run: would match $1 of $2 messages (no mail was changed)",
+    "description": "Header of the dry-run preview panel. $1 is matched count, $2 is scanned count."
+  },
+  "test_summary_other": {
+    "message": "Dry run: would match $1 of $2 messages (no mail was changed)",
+    "description": "Header of the dry-run preview panel. $1 is matched count, $2 is scanned count."
+  },
+  "test_truncated": {
+    "message": "Showing the first $1 matches.",
+    "description": "Note in the dry-run preview panel when more messages matched than are listed. $1 is the cap."
+  },
+  "test_skippedHeaders_one": {
+    "message": "$1 message skipped (headers unread).",
+    "description": "Warning in dry-run preview when a message header could not be read. $1 is count."
+  },
+  "test_skippedHeaders_other": {
+    "message": "$1 messages skipped (headers unread).",
+    "description": "Warning in dry-run preview when message headers could not be read. $1 is count."
+  },
+  "test_skippedBodies_one": {
+    "message": "$1 message skipped (body unread).",
+    "description": "Warning in dry-run preview when a message body could not be read. $1 is count."
+  },
+  "test_skippedBodies_other": {
+    "message": "$1 messages skipped (body unread).",
+    "description": "Warning in dry-run preview when message bodies could not be read. $1 is count."
+  },
+  "test_authPending_one": {
+    "message": "$1 message waiting for an auth check.",
+    "description": "Note in dry-run preview when a DKIM/DMARC check could not complete yet. $1 is count."
+  },
+  "test_authPending_other": {
+    "message": "$1 messages waiting for an auth check.",
+    "description": "Note in dry-run preview when DKIM/DMARC checks could not complete yet. $1 is count."
+  },
+  "test_scanErrors": {
+    "message": "Some folders could not be scanned.",
+    "description": "Warning in dry-run preview when scanning one or more folders threw an error."
+  },
+  "test_noMatches": {
+    "message": "No messages matched. Nothing would be moved, tagged, or deleted.",
+    "description": "Shown in dry-run preview when zero messages matched."
+  },
+  "test_noSubject": {
+    "message": "(no subject)",
+    "description": "Placeholder subject for a matched message with an empty Subject header in the dry-run preview."
+  },
+  "test_failed": {
+    "message": "Test failed: $1",
+    "description": "Error shown in dry-run preview when the test could not run. $1 is the error message."
+  },
+  "status_testNoFolder": {
+    "message": "Choose at least one folder for “$1” before testing it.",
+    "description": "Status when the user clicks Test on a rule with no folders selected. $1 is the rule name."
+  },
+  "status_orderChanged": {
+    "message": "Rule order changed. Press Save to keep the new order.",
+    "description": "Status after moving a rule up or down."
+  },
+  "status_ruleDuplicated": {
+    "message": "Duplicated as “$1”. Review it and press Save.",
+    "description": "Status after duplicating a rule. $1 is the copy name."
+  },
+  "rule_stopProcessingTitle": {
+    "message": "Later rules leave a message alone while it matches this rule, also when a later rule runs alone or on its own schedule",
+    "description": "Tooltip on the Stop running later rules checkbox."
+  },
+  "test_unknownError": {
+    "message": "Dry run failed",
+    "description": "Fallback error text when a rule test fails without a specific error message."
+  },
+  "import_tbSkippedWidened": {
+    "message": "$1: skipped because dropping an unsupported condition from an AND filter would match more mail than intended",
+    "description": "Import problem when an AND Thunderbird filter had an unsupported condition and is therefore skipped for safety. $1 says which rule."
+  },
+  "import_skippedWidened": {
+    "message": "$1: skipped because dropping a condition from a rule that requires all conditions would match more mail than intended",
+    "description": "Import problem when a rule requiring all conditions had an invalid condition dropped and is therefore skipped for safety. $1 says which rule."
+  },
+  "import_skippedDroppedAction": {
+    "message": "$1: skipped because an action could not be imported, and the rule would move or delete mail without it",
+    "description": "Import problem when one action of a rule could not be imported and the remaining actions still move or delete mail, so the rule is skipped. $1 says which rule."
+  },
+  "import_tbNotAutomatic": {
+    "message": "$1: Thunderbird runs this filter only manually, after sending, or before archiving, so it is imported turned off",
+    "description": "Import note when a Thunderbird filter is not set to run on incoming mail or on a timer. $1 says which rule."
+  },
+  "reject_blankValue": {
+    "message": "a condition has no value, so it will not match",
+    "description": "Listed after Save when a text condition has an empty value box. The condition is kept and never matches."
+  },
+  "reject_badRegex": {
+    "message": "the regular expression \"$1\" is not valid, so it will not match",
+    "description": "Listed after Save when a regular expression does not compile. $1 is the pattern as typed."
+  },
+  "import_invalidRegex": {
+    "message": "$1: the regular expression is not valid",
+    "description": "Import problem when a regular expression does not compile. $1 says which condition."
+  },
+  "folders_missing": {
+    "message": "Folders not found",
+    "description": "Heading in a folder list for the folders a rule names that no longer exist in this profile, for example after a folder was renamed or deleted."
+  },
+  "action_typeLabel": {
+    "message": "Action",
+    "description": "Accessible name of the list that chooses what an action does."
+  },
+  "action_folderLabel": {
+    "message": "Destination folder",
+    "description": "Accessible name of the folder list of a move or copy action."
+  },
+  "action_remove": {
+    "message": "Remove this action",
+    "description": "Accessible name of the \u00d7 button that removes one action from a rule."
+  },
+  "cond_fieldLabel": {
+    "message": "Field",
+    "description": "Accessible name of the list that chooses which part of a message a condition checks."
+  },
+  "cond_operatorLabel": {
+    "message": "Operator",
+    "description": "Accessible name of the list that chooses how a condition compares, for example contains or is."
+  },
+  "cond_bookLabel": {
+    "message": "Address book",
+    "description": "Accessible name of the address book list of a condition."
+  },
+  "cond_remove": {
+    "message": "Remove this condition",
+    "description": "Accessible name of the \u00d7 button that removes one condition from a rule."
+  },
+  "cond_domainsLabel": {
+    "message": "Domains, one per line",
+    "description": "Accessible name of the text box that holds the domain list of a condition."
+  },
+  "status_importSettings": {
+    "message": "The file also replaced these settings: $1. Check them before you save.",
+    "description": "Added to the status after Import when the file changed settings on the page. $1 is a list of setting names: run interval, Advanced settings, protected domains."
+  },
+  "import_settingInterval": {
+    "message": "run interval",
+    "description": "A setting name in the list of status_importSettings: the Run every N minutes box."
+  },
+  "import_settingAdvanced": {
+    "message": "Advanced settings",
+    "description": "A setting name in the list of status_importSettings: the Advanced section."
+  },
+  "import_settingAllowlist": {
+    "message": "protected domains",
+    "description": "A setting name in the list of status_importSettings: the Protected domains list."
   }
 }

@@ -80,10 +80,10 @@
     "message": "诊断"
   },
   "diag_hint": {
-    "message": "如果某项功能未按预期工作，请随消息一起发送此报告。报告列出您的 Thunderbird 版本、每条规则的结构，以及最近几次运行的情况。除非勾选下方的复选框，否则报告不包含地址、域名、匹配模式和文件夹名称。此处显示的内容就是将要分享的全部内容。"
+    "message": "如果某项功能未按预期工作，请随消息一起发送此报告。报告列出您的 Thunderbird 版本、每条规则的结构，以及最近几次运行的情况。除非勾选下方的复选框，否则报告不包含地址、域名、匹配模式、文件夹名称和规则名称。此处显示的内容就是将要分享的全部内容。"
   },
   "diag_includeValues": {
-    "message": "包含规则的值（地址、域名、匹配模式、文件夹）"
+    "message": "包含规则的值（地址、域名、匹配模式、文件夹、规则名称）"
   },
   "diag_copy": {
     "message": "复制报告"
@@ -1110,5 +1110,323 @@
   },
   "confirm_readFailed": {
     "message": "无法读取所选内容：$1"
+  },
+  "menu_createRule": {
+    "message": "从此邮件创建规则…"
+  },
+  "options_importTitle": {
+    "message": "导入规则备份 (.json) 或 Thunderbird 的 msgFilterRules.dat 文件"
+  },
+  "field_to_cc": {
+    "message": "收件人或抄送"
+  },
+  "field_custom_header": {
+    "message": "自定义邮件头…"
+  },
+  "field_size": {
+    "message": "大小"
+  },
+  "op_largerThan": {
+    "message": "大于"
+  },
+  "op_smallerThan": {
+    "message": "小于"
+  },
+  "op_sizeOnly": {
+    "message": "$1（仅大小字段）"
+  },
+  "op_sizeOnlyReason": {
+    "message": "仅适用于大小字段。"
+  },
+  "cond_customHeaderPlaceholder": {
+    "message": "例如 List-Unsubscribe"
+  },
+  "cond_customHeaderLabel": {
+    "message": "自定义邮件头名称"
+  },
+  "cond_customHeaderHint": {
+    "message": "输入任意邮件头名称，例如 <code>List-Unsubscribe</code>、<code>X-Spam-Status</code> 或 <code>Return-Path</code>。读取时需要下载每封邮件的邮件头，因此比内置字段更慢。"
+  },
+  "cond_sizeUnitLabel": {
+    "message": "大小单位"
+  },
+  "action_removeTag": {
+    "message": "移除标签…"
+  },
+  "action_removeTagHint": {
+    "message": "移除指定的 Thunderbird 标签，不影响邮件上的其他标签。"
+  },
+  "action_clearTags": {
+    "message": "清除所有标签"
+  },
+  "action_clearTagsHint": {
+    "message": "移除匹配邮件上的所有标签，不移动邮件。"
+  },
+  "summary_size": {
+    "message": "$1 $2 $3 $4"
+  },
+  "summary_removeTagAction": {
+    "message": "移除标签 $1"
+  },
+  "reject_size": {
+    "message": "大小条件需要一个正数（收到 \"$1\"）"
+  },
+  "reject_sizeEmpty": {
+    "message": "大小条件需要一个正数（为空）"
+  },
+  "reject_customHeader": {
+    "message": "自定义邮件头名称 \"$1\" 无效"
+  },
+  "reject_customHeaderEmpty": {
+    "message": "自定义邮件头条件未填写名称"
+  },
+  "import_sizeValue": {
+    "message": "$1：大小需要以 KB 或 MB 为单位的正数"
+  },
+  "import_unknownActionFolder": {
+    "message": "$1：“$2”的目标文件夹不在此配置文件中，已跳过该规则"
+  },
+  "import_tbNoFilters": {
+    "message": "此文件中未找到 Thunderbird 过滤器"
+  },
+  "import_tbMatchAllUnsupported": {
+    "message": "$1：不支持“匹配所有邮件”过滤器，已跳过该规则"
+  },
+  "import_tbBadCondition": {
+    "message": "$1：无法读取过滤器条件，已跳过该规则"
+  },
+  "import_tbMixedLogic": {
+    "message": "$1：混合的与/或条件已简化为单一匹配模式，保存前请检查"
+  },
+  "import_tbUnsupportedCondition": {
+    "message": "$1：不支持的 Thunderbird 条件“$2”，已丢弃"
+  },
+  "import_tbBookMappedAll": {
+    "message": "$1：通讯录已映射为“所有通讯录”，保存前请检查"
+  },
+  "import_tbMissingFolder": {
+    "message": "$1：未找到“$2”的目标文件夹“$3”，已跳过该规则"
+  },
+  "import_tbUnsupportedAction": {
+    "message": "$1：不支持的 Thunderbird 操作“$2”，已丢弃"
+  },
+  "status_notSavedCustomHeader": {
+    "message": "未保存：请为“$1”输入有效的邮件头名称（字母、数字和连字符，例如 List-Unsubscribe）。"
+  },
+  "status_importRemapped_one": {
+    "message": "已从其他配置文件重新连接 $1 个文件夹。"
+  },
+  "status_importRemapped_other": {
+    "message": "已从其他配置文件重新连接 $1 个文件夹。"
+  },
+  "status_importTbPickFolders": {
+    "message": "保存前请为每条规则选择要监控的文件夹。"
+  },
+  "status_draftCreated": {
+    "message": "已根据所选邮件创建规则草稿。请选择操作并点击保存。"
+  },
+  "options_filterRules": {
+    "message": "筛选规则…"
+  },
+  "options_filterNoMatches": {
+    "message": "没有匹配的规则"
+  },
+  "options_filterShowing": {
+    "message": "显示 $1 / $2 条规则"
+  },
+  "rule_moveUp": {
+    "message": "上移规则"
+  },
+  "rule_moveDown": {
+    "message": "下移规则"
+  },
+  "rule_duplicate": {
+    "message": "复制"
+  },
+  "rule_duplicateTitle": {
+    "message": "创建此规则的副本"
+  },
+  "rule_copyName": {
+    "message": "$1（副本）"
+  },
+  "rule_test": {
+    "message": "测试"
+  },
+  "rule_testTitle": {
+    "message": "预览匹配的邮件，不会移动、标记或删除任何邮件"
+  },
+  "rule_stopProcessing": {
+    "message": "对匹配的邮件停止执行后续规则"
+  },
+  "summary_stopProcessing": {
+    "message": "停止后续规则"
+  },
+  "meta_justNow": {
+    "message": "刚刚"
+  },
+  "meta_minutesAgo_one": {
+    "message": "$1 分钟前"
+  },
+  "meta_minutesAgo_other": {
+    "message": "$1 分钟前"
+  },
+  "meta_hoursAgo_one": {
+    "message": "$1 小时前"
+  },
+  "meta_hoursAgo_other": {
+    "message": "$1 小时前"
+  },
+  "meta_daysAgo_one": {
+    "message": "$1 天前"
+  },
+  "meta_daysAgo_other": {
+    "message": "$1 天前"
+  },
+  "meta_lastRan": {
+    "message": "上次运行：$1"
+  },
+  "meta_neverRan": {
+    "message": "尚未运行"
+  },
+  "meta_matched_one": {
+    "message": "匹配 $1 封"
+  },
+  "meta_matched_other": {
+    "message": "匹配 $1 封"
+  },
+  "meta_actioned_one": {
+    "message": "处理 $1 封"
+  },
+  "meta_actioned_other": {
+    "message": "处理 $1 封"
+  },
+  "meta_warnErrors": {
+    "message": "上次运行出现错误"
+  },
+  "meta_warnBookAccess": {
+    "message": "在允许访问通讯录之前，通讯录条件不会匹配"
+  },
+  "meta_warnDnsAccess": {
+    "message": "在允许访问 DNS 服务器之前，DKIM 和 DMARC 条件不会匹配"
+  },
+  "test_close": {
+    "message": "关闭预览"
+  },
+  "test_running": {
+    "message": "正在测试…（不会更改任何邮件）"
+  },
+  "test_summary_one": {
+    "message": "试运行：将匹配 $1 / $2 封邮件（未更改任何邮件）"
+  },
+  "test_summary_other": {
+    "message": "试运行：将匹配 $1 / $2 封邮件（未更改任何邮件）"
+  },
+  "test_truncated": {
+    "message": "仅显示前 $1 封匹配邮件。"
+  },
+  "test_skippedHeaders_one": {
+    "message": "跳过 $1 封邮件（未能读取邮件头）。"
+  },
+  "test_skippedHeaders_other": {
+    "message": "跳过 $1 封邮件（未能读取邮件头）。"
+  },
+  "test_skippedBodies_one": {
+    "message": "跳过 $1 封邮件（未能读取正文）。"
+  },
+  "test_skippedBodies_other": {
+    "message": "跳过 $1 封邮件（未能读取正文）。"
+  },
+  "test_authPending_one": {
+    "message": "$1 封邮件正在等待身份验证检查。"
+  },
+  "test_authPending_other": {
+    "message": "$1 封邮件正在等待身份验证检查。"
+  },
+  "test_scanErrors": {
+    "message": "部分文件夹无法扫描。"
+  },
+  "test_noMatches": {
+    "message": "没有匹配的邮件。不会移动、标记或删除任何邮件。"
+  },
+  "test_noSubject": {
+    "message": "（无主题）"
+  },
+  "test_failed": {
+    "message": "测试失败：$1"
+  },
+  "status_testNoFolder": {
+    "message": "测试前请为“$1”至少选择一个文件夹。"
+  },
+  "status_orderChanged": {
+    "message": "规则顺序已更改。请点击保存以保留新顺序。"
+  },
+  "status_ruleDuplicated": {
+    "message": "已复制为“$1”。请检查并点击保存。"
+  },
+  "rule_stopProcessingTitle": {
+    "message": "只要邮件符合此规则，后续规则就不会处理该邮件；后续规则单独运行或按独立计划运行时也是如此"
+  },
+  "test_unknownError": {
+    "message": "试运行失败"
+  },
+  "import_tbSkippedWidened": {
+    "message": "$1：已跳过，因为从“与”过滤器中移除不支持的条件会匹配比预期更多的邮件"
+  },
+  "import_skippedWidened": {
+    "message": "$1：已跳过，因为从要求满足全部条件的规则中移除条件会匹配比预期更多的邮件"
+  },
+  "import_skippedDroppedAction": {
+    "message": "$1：已跳过，因为有一个操作无法导入，缺少该操作时规则仍会移动或删除邮件"
+  },
+  "import_tbNotAutomatic": {
+    "message": "$1：Thunderbird 仅在手动运行、发送后或归档前运行此过滤器，因此导入后处于关闭状态"
+  },
+  "reject_blankValue": {
+    "message": "有一个条件未填写值，因此不会匹配"
+  },
+  "reject_badRegex": {
+    "message": "正则表达式“$1”无效，因此不会匹配"
+  },
+  "import_invalidRegex": {
+    "message": "$1：正则表达式无效"
+  },
+  "folders_missing": {
+    "message": "未找到的文件夹"
+  },
+  "action_typeLabel": {
+    "message": "操作"
+  },
+  "action_folderLabel": {
+    "message": "目标文件夹"
+  },
+  "action_remove": {
+    "message": "删除此操作"
+  },
+  "cond_fieldLabel": {
+    "message": "字段"
+  },
+  "cond_operatorLabel": {
+    "message": "运算符"
+  },
+  "cond_bookLabel": {
+    "message": "通讯录"
+  },
+  "cond_remove": {
+    "message": "删除此条件"
+  },
+  "cond_domainsLabel": {
+    "message": "域名（每行一个）"
+  },
+  "status_importSettings": {
+    "message": "该文件还替换了以下设置：$1。保存前请检查。"
+  },
+  "import_settingInterval": {
+    "message": "运行间隔"
+  },
+  "import_settingAdvanced": {
+    "message": "高级设置"
+  },
+  "import_settingAllowlist": {
+    "message": "受保护的域名"
   }
 }

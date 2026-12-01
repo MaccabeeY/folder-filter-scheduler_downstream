@@ -10,9 +10,9 @@
  * a normalized message and a rule; it returns whether the rule matches.
  *
  * A normalized message is `{ fields: { <lowercased-name>: string[] } }`, plus
- * `date`, `state` (read, star, junk), and `tags` for the conditions that are
- * not about a header, `headersRead`, true when the full headers were
- * downloaded and are in `fields`, `auth`, the SPF, DKIM, and DMARC
+ * `date`, `size` (bytes), `state` (read, star, junk), and `tags` for the
+ * conditions that are not about a header, `headersRead`, true when the full
+ * headers were downloaded and are in `fields`, `auth`, the SPF, DKIM, and DMARC
  * results when a rule needs them, and `body`, the text of each text part of
  * the message as a string array when a rule needs it.
  * Header-like fields ("from", "subject", "reply-to", "x-anything") map to the
@@ -29,21 +29,58 @@ import {
 } from './domains.js';
 import { normalizeAddress } from './contacts.js';
 
+const compiledPatterns = new Map();
+
+/**
+ * The compiled, case-insensitive regex for a pattern, or null when JavaScript
+ * can't compile it. A pattern from another regex dialect, such as `(?i)spam`,
+ * is the usual cause. Compiled one time for each pattern.
+ */
+export function compilePattern(pattern) {
+  const source = String(pattern ?? '');
+  if (!compiledPatterns.has(source)) {
+    let regex = null;
+    try {
+      regex = new RegExp(source, 'i');
+    } catch {
+      regex = null;
+    }
+    compiledPatterns.set(source, regex);
+  }
+  return compiledPatterns.get(source);
+}
+
 /** Operators are positive predicates; negation is a separate flag on a condition. */
 export const OPERATORS = Object.freeze({
   contains: (value, needle) => value.includes(needle),
   is: (value, needle) => value.trim() === needle.trim(),
   startsWith: (value, needle) => value.startsWith(needle),
   endsWith: (value, needle) => value.endsWith(needle),
-  matchesRegex: (value, needle) => {
-    // A bad pattern must never crash a scheduled run — treat it as "no match".
-    try {
-      return new RegExp(needle, 'i').test(value);
-    } catch {
-      return false;
-    }
-  },
+  // A bad pattern must never crash a scheduled run: it is "no match" here, and
+  // `unusableValue` keeps a negated condition from turning that into a match.
+  matchesRegex: (value, needle) => compilePattern(needle)?.test(value) ?? false,
 });
+
+/** The operator's predicate, or undefined. Never a method of Object.prototype. */
+const predicateFor = (operator) =>
+  (typeof operator === 'string' && Object.hasOwn(OPERATORS, operator) ? OPERATORS[operator] : undefined);
+
+/**
+ * True when a text condition has a value that can't decide anything, so the
+ * condition NEVER matches, negated or not:
+ *
+ * - A blank value with `contains`, `startsWith`, `endsWith`, or `matchesRegex`.
+ *   Every text contains the empty text, so the condition would be true for
+ *   every message, and a rule that matches any condition would then act on a
+ *   whole folder. `is` with a blank value stays: it means "is empty".
+ * - A regex that doesn't compile. It matches nothing, and its negated form
+ *   would match every message.
+ */
+export function unusableValue(condition) {
+  const value = String(condition?.value ?? '');
+  if (condition?.operator === 'matchesRegex') return value === '' || compilePattern(value) === null;
+  return value === '' && condition?.operator !== 'is';
+}
 
 /**
  * The set-lookup operator, kept out of OPERATORS on purpose: those entries are
@@ -68,6 +105,34 @@ export const IN_ADDRESS_BOOK = 'inAddressBook';
  * value. Shape: `{ field, operator: 'nameShowsOtherAddress', negate }`.
  */
 export const NAME_SHOWS_OTHER_ADDRESS = 'nameShowsOtherAddress';
+
+/**
+ * The combined recipient field: reads both `to` and `cc` from the indexed
+ * message with zero downloads. Matches when any address or header value in
+ * either `to` or `cc` satisfies the condition.
+ */
+export const TO_CC_FIELD = 'to-cc';
+
+/**
+ * Sentinel option value used by the options UI for arbitrary custom headers
+ * (e.g. `X-Spam-Status`, `List-Unsubscribe`, `Return-Path`). Stored rules hold
+ * the actual lowercased header name in `condition.field`, never this sentinel.
+ */
+export const CUSTOM_HEADER_OPTION = 'custom-header';
+
+/**
+ * The message-size pseudo-field. Not a header: it compares `message.size`
+ * (bytes, read for free from Thunderbird's indexed MessageHeader) against a
+ * user threshold in KB or MB. Shape:
+ * `{ field: 'size', operator: 'largerThan' | 'smallerThan', size: N, unit: 'KB' | 'MB', negate }`.
+ */
+export const SIZE_FIELD = 'size';
+export const SIZE_OPERATORS = Object.freeze({
+  largerThan: 'largerThan',
+  smallerThan: 'smallerThan',
+});
+export const SIZE_UNITS = Object.freeze(['KB', 'MB']);
+const SIZE_UNIT_BYTES = Object.freeze({ KB: 1024, MB: 1024 * 1024 });
 
 /**
  * The message-age pseudo-field. Not a header: it compares the message date
@@ -137,12 +202,14 @@ export const FIELDS = Object.freeze([
   'from',
   'to',
   'cc',
+  TO_CC_FIELD,
   'subject',
   BODY_FIELD,
   'reply-to',
   'list-id',
   'sender',
   AGE_FIELD,
+  SIZE_FIELD,
   ...STATE_FIELDS,
   TAG_FIELD,
   PRIORITY_FIELD,
@@ -151,13 +218,73 @@ export const FIELDS = Object.freeze([
 
 /**
  * Fields obtainable for free from a lightweight MessageHeader (author,
- * recipients, ccList, subject) — i.e. without fetching the full message.
- * Everything else (reply-to, list-id, sender, arbitrary headers) needs a
+ * recipients, ccList, subject, date, size, read/flagged/junk, tags), that is,
+ * without fetching the full message. Everything else (reply-to, list-id,
+ * sender, arbitrary custom headers) needs a `messages.getHeaders()` /
  * `messages.getFull()`, which on a non-offline IMAP folder hits the network.
  */
-export const CHEAP_FIELDS = Object.freeze(['from', 'to', 'cc', 'subject', AGE_FIELD, ...STATE_FIELDS, TAG_FIELD]);
+export const CHEAP_FIELDS = Object.freeze([
+  'from',
+  'to',
+  'cc',
+  TO_CC_FIELD,
+  'subject',
+  AGE_FIELD,
+  SIZE_FIELD,
+  ...STATE_FIELDS,
+  TAG_FIELD,
+]);
+const CHEAP_FIELD_SET = new Set(CHEAP_FIELDS);
+
+const PSEUDO_FIELD_SET = new Set([
+  AGE_FIELD,
+  SIZE_FIELD,
+  ...STATE_FIELDS,
+  TAG_FIELD,
+  PRIORITY_FIELD,
+  AUTH_FIELD,
+  BODY_FIELD,
+]);
+const KNOWN_FIELD_SET = new Set(FIELDS);
+const HEADER_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 
 const foldCase = (s) => (s ?? '').toString().toLowerCase();
+
+/**
+ * Normalize an arbitrary email header name (e.g. `"List-Unsubscribe:"` ->
+ * `"list-unsubscribe"`). Returns null when the name is blank, contains illegal
+ * characters, or collides with a pseudo-field or UI sentinel.
+ */
+export function normalizeHeaderName(name) {
+  const cleaned = String(name ?? '').trim().replace(/:+$/, '').trim().toLowerCase();
+  if (!HEADER_NAME_RE.test(cleaned)) return null;
+  if (PSEUDO_FIELD_SET.has(cleaned) || cleaned === TO_CC_FIELD || cleaned === CUSTOM_HEADER_OPTION) {
+    return null;
+  }
+  return cleaned;
+}
+
+/** True when `field` names an arbitrary custom header (not a built-in field). */
+export function isCustomHeaderField(field) {
+  const cleaned = normalizeHeaderName(field);
+  return cleaned !== null && !KNOWN_FIELD_SET.has(cleaned);
+}
+
+/**
+ * True when the message explicitly marks full headers as unread
+ * (`headersRead === false`) and this condition reads a non-cheap header.
+ *
+ * Defence in depth: `normalize()` already drops a message whose headers could
+ * not be read, and this guard guarantees that even if unread headers ever reach
+ * the matcher, a negated condition such as "Reply-To does not contain X" never
+ * matches mail whose headers were not read. Messages that omit `headersRead`
+ * (plain objects in unit tests) are unaffected.
+ */
+function needsUnreadHeader(message, condition) {
+  if (message?.headersRead !== false) return false;
+  const fields = fieldsOf(condition);
+  return (fields.length > 0 ? fields : ['']).some((f) => !CHEAP_FIELD_SET.has(foldCase(f)));
+}
 
 /**
  * The header(s) a condition reads. `fields` (plural) lets one domain-list
@@ -167,6 +294,10 @@ const foldCase = (s) => (s ?? '').toString().toLowerCase();
  */
 export function isAgeCondition(condition) {
   return foldCase(condition?.field) === AGE_FIELD;
+}
+
+export function isSizeCondition(condition) {
+  return foldCase(condition?.field) === SIZE_FIELD;
 }
 
 export function isStateCondition(condition) {
@@ -230,6 +361,28 @@ export function ageDays(condition) {
   return Number.isInteger(n) && n >= 1 ? n : null;
 }
 
+/** The numeric threshold of a size condition, or null when unusable. */
+export function sizeAmount(condition) {
+  const raw = condition?.size;
+  if (raw === '' || raw === null || raw === undefined || typeof raw === 'boolean') return null;
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+/** The normalised unit (`KB` or `MB`) of a size condition, or null when unknown. */
+export function sizeUnit(condition) {
+  const unit = String(condition?.unit ?? '').trim().toUpperCase();
+  return SIZE_UNITS.includes(unit) ? unit : null;
+}
+
+/** The threshold of a size condition in bytes, or null when unusable. */
+export function sizeBytes(condition) {
+  const amount = sizeAmount(condition);
+  const unit = sizeUnit(condition);
+  if (amount === null || unit === null) return null;
+  return amount * SIZE_UNIT_BYTES[unit];
+}
+
 /** Address-book ids a rule needs loaded before it can be evaluated. */
 export function addressBookIdsOf(rule) {
   const ids = new Set();
@@ -281,6 +434,13 @@ export function requiresBody(rule) {
 function valuesFor(message, field) {
   const key = foldCase(field);
   const fields = message && message.fields ? message.fields : {};
+  if (key === TO_CC_FIELD) {
+    return [
+      ...(Array.isArray(fields.to) ? fields.to : []),
+      ...(Array.isArray(fields.cc) ? fields.cc : []),
+      ...(Array.isArray(fields[TO_CC_FIELD]) ? fields[TO_CC_FIELD] : []),
+    ];
+  }
   return Array.isArray(fields[key]) ? fields[key] : [];
 }
 
@@ -302,6 +462,7 @@ function valuesFor(message, field) {
  * empty the folder on the next scheduled run.
  */
 function evaluateDomainCondition(message, condition) {
+  if (needsUnreadHeader(message, condition)) return false;
   const domains = Array.isArray(condition.domains) ? condition.domains : [];
   const list = new Set(domains.map(normalizeDomain).filter(Boolean));
   if (list.size === 0) return false;
@@ -335,6 +496,26 @@ function evaluateAgeCondition(message, condition, now) {
 }
 
 /**
+ * Evaluate a message-size condition. `message.size` is the message size in
+ * bytes as Thunderbird indexed it. NEVER matches, negated or not, when the
+ * threshold is unusable or `message.size` is missing or invalid.
+ */
+function evaluateSizeCondition(message, condition) {
+  if (condition.operator !== SIZE_OPERATORS.largerThan && condition.operator !== SIZE_OPERATORS.smallerThan) {
+    throw new Error(`Unknown size operator: ${condition.operator}`);
+  }
+  const threshold = sizeBytes(condition);
+  const actual = message?.size;
+  if (threshold === null || typeof actual !== 'number' || !Number.isFinite(actual) || actual < 0) {
+    return false;
+  }
+
+  const satisfied =
+    condition.operator === SIZE_OPERATORS.largerThan ? actual > threshold : actual < threshold;
+  return condition.negate ? !satisfied : satisfied;
+}
+
+/**
  * Evaluate an address-book condition.
  *
  * NEVER matches, negated or not, when the book could not be read, is empty, or
@@ -343,6 +524,7 @@ function evaluateAgeCondition(message, condition, now) {
  * make every sender a stranger and empty the folder.
  */
 function evaluateAddressBookCondition(message, condition, addressBooks) {
+  if (needsUnreadHeader(message, condition)) return false;
   const book = addressBooks?.get?.(condition.addressBookId);
   if (!(book instanceof Set) || book.size === 0) return false;
 
@@ -432,8 +614,9 @@ const collapseSpace = (s) => (s ?? '').toString().replace(/\s+/g, ' ').trim();
  */
 function evaluateBodyCondition(message, condition) {
   if (!Array.isArray(message?.body)) return false;
-  const predicate = OPERATORS[condition.operator];
+  const predicate = predicateFor(condition.operator);
   if (!predicate) throw new Error(`Unknown body operator: ${condition.operator}`);
+  if (unusableValue(condition)) return false;
 
   // A regex keeps the case of its pattern, as in evaluateCondition.
   const regex = condition.operator === 'matchesRegex';
@@ -445,6 +628,7 @@ function evaluateBodyCondition(message, condition) {
 }
 
 function evaluateNameCondition(message, condition) {
+  if (needsUnreadHeader(message, condition)) return false;
   const anySatisfied = fieldsOf(condition)
     .flatMap((field) => valuesFor(message, field))
     .flatMap((value) => addressesFromHeaderValue(value))
@@ -454,6 +638,7 @@ function evaluateNameCondition(message, condition) {
 
 export function evaluateCondition(message, condition, { now = new Date(), addressBooks } = {}) {
   if (isAgeCondition(condition)) return evaluateAgeCondition(message, condition, now);
+  if (isSizeCondition(condition)) return evaluateSizeCondition(message, condition);
   if (isStateCondition(condition)) return evaluateStateCondition(message, condition);
   if (isTagCondition(condition)) return evaluateTagCondition(message, condition);
   if (isPriorityCondition(condition)) return evaluatePriorityCondition(message, condition);
@@ -465,15 +650,22 @@ export function evaluateCondition(message, condition, { now = new Date(), addres
   if (condition.operator === DOMAIN_IN_LIST) return evaluateDomainCondition(message, condition);
   if (condition.operator === NAME_SHOWS_OTHER_ADDRESS) return evaluateNameCondition(message, condition);
 
-  const predicate = OPERATORS[condition.operator];
+  const predicate = predicateFor(condition.operator);
   if (!predicate) {
     throw new Error(`Unknown operator: ${condition.operator}`);
   }
+  if (unusableValue(condition)) return false;
+  // A blank or invalid header field (e.g. an unconfigured custom header) must
+  // never match, even when negated.
+  const fieldKey = foldCase(condition.field).trim();
+  const resolvedField = fieldKey === TO_CC_FIELD ? TO_CC_FIELD : normalizeHeaderName(fieldKey);
+  if (!resolvedField) return false;
+  if (needsUnreadHeader(message, condition)) return false;
   // A regex gets the text and pattern unchanged. Its own `i` flag ignores case,
   // and folding the pattern would turn `\D` into `\d` and break `(?-i:...)`.
   const fold = condition.operator === 'matchesRegex' ? (s) => (s ?? '').toString() : foldCase;
   const needle = fold(condition.value);
-  let values = valuesFor(message, condition.field).map(fold);
+  let values = valuesFor(message, resolvedField).map(fold);
   if (values.length === 0) values = [''];
 
   const anySatisfied = values.some((v) => predicate(v, needle));

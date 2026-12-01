@@ -4,7 +4,17 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { EXPORT_FORMAT, buildExport, exportFilename, ruleFingerprint, ruleHash, sanitizeImport } from '../src/rules.js';
+import {
+  EXPORT_FORMAT,
+  accountHash,
+  buildExport,
+  duplicateRule,
+  exportFilename,
+  ruleFingerprint,
+  ruleHash,
+  ruleMatchesSearch,
+  sanitizeImport,
+} from '../src/rules.js';
 
 const validRule = {
   name: 'Spam domains',
@@ -64,10 +74,32 @@ test('only one action that consumes the message is kept', () => {
 
 test('a tag action without a tag is dropped', () => {
   const { rules, problems } = sanitizeImport(
-    file({ rules: [{ ...validRule, action: undefined, actions: [{ type: 'tag' }, { type: 'trash' }] }] }),
+    file({ rules: [{ ...validRule, action: undefined, actions: [{ type: 'tag' }, { type: 'markRead' }] }] }),
   );
-  assert.deepEqual(rules[0].actions, [{ type: 'trash' }]);
+  assert.deepEqual(rules[0].actions, [{ type: 'markRead' }]);
   assert.ok(problems.some((p) => /needs a tag/.test(p)));
+});
+
+test('a rule that loses an action and still moves or deletes mail is skipped', () => {
+  const skipped = (actions) => {
+    const { rules, problems } = sanitizeImport(file({ rules: [{ ...validRule, action: undefined, actions }] }));
+    assert.deepEqual(rules, [], JSON.stringify(actions));
+    assert.ok(problems.some((p) => /would move or delete mail without it/.test(p)), problems.join('; '));
+  };
+  skipped([{ type: 'tag' }, { type: 'trash' }]);
+  skipped([{ type: 'copy', folderId: '' }, { type: 'trash' }]);
+  skipped([{ type: 'forward' }, { type: 'deletePermanently' }]);
+  // A name that only Object.prototype has is not an action.
+  skipped([{ type: 'constructor' }, { type: 'archive' }]);
+});
+
+test('an action name from Object.prototype and a domain list that is not a list are refused', () => {
+  const proto = sanitizeImport(file({ rules: [{ ...validRule, action: undefined, actions: [{ type: 'toString' }] }] }));
+  assert.deepEqual(proto.rules, []);
+  const text = sanitizeImport(
+    file({ rules: [{ ...validRule, conditions: [{ field: 'from', operator: 'domainInList', domains: 'evil.com' }] }] }),
+  );
+  assert.deepEqual(text.rules, []);
 });
 
 test('a rule left with no usable action is skipped entirely', () => {
@@ -149,10 +181,29 @@ test('an unknown operator or header field drops the condition', () => {
   assert.ok(problems.some((p) => /unknown operator/.test(p)));
 
   const bogusField = sanitizeImport(
-    file({ rules: [{ ...validRule, conditions: [{ field: 'x-evil', operator: 'contains', value: 'x' }] }] }),
+    file({ rules: [{ ...validRule, conditions: [{ field: 'bad header!', operator: 'contains', value: 'x' }] }] }),
   );
   assert.deepEqual(bogusField.rules, []);
   assert.ok(bogusField.problems.some((p) => /no recognised header field/.test(p)));
+});
+
+test('dropping a condition skips an "all" rule instead of widening it, while an "any" rule keeps surviving branches', () => {
+  const mixedConditions = [
+    { field: 'from', operator: 'contains', value: 'boss@example.com' },
+    { field: 'from', operator: 'sudo', value: 'x' },
+  ];
+  const widenedAnd = sanitizeImport(
+    file({ rules: [{ ...validRule, name: 'Strict delete', match: 'all', conditions: mixedConditions }] }),
+  );
+  assert.deepEqual(widenedAnd.rules, []);
+  assert.ok(widenedAnd.problems.some((p) => /requires all conditions/.test(p)));
+
+  const narrowedOr = sanitizeImport(
+    file({ rules: [{ ...validRule, name: 'Loose delete', match: 'any', conditions: mixedConditions }] }),
+  );
+  assert.equal(narrowedOr.rules.length, 1);
+  assert.equal(narrowedOr.rules[0].conditions.length, 1);
+  assert.ok(narrowedOr.problems.some((p) => /unknown operator/.test(p)));
 });
 
 test('an empty value on a string operator is refused', () => {
@@ -629,4 +680,285 @@ test('import rejects a body condition with a set operator, another field, or no 
   ]));
   assert.equal(rules.length, 0);
   assert.equal(problems.length, 5);
+});
+
+// --- Custom headers, To or Cc, Size, and tag removal actions -----------------
+
+test('import accepts custom headers with string operators and rejects non-string operators on them', () => {
+  const ok = sanitizeImport(withConditions([
+    { field: 'List-Unsubscribe:', operator: 'contains', value: 'mailto:' },
+    { field: 'X-Spam-Status', operator: 'startsWith', value: 'Yes', negate: true },
+  ]));
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.rules[0].conditions, [
+    { operator: 'contains', negate: false, field: 'list-unsubscribe', value: 'mailto:' },
+    { operator: 'startsWith', negate: true, field: 'x-spam-status', value: 'Yes' },
+  ]);
+
+  const bad = sanitizeImport(withConditions([
+    { field: 'x-spam-status', operator: 'domainInList', domains: ['evil.com'] },
+    { fields: ['from', 'x-spam-status'], operator: 'contains', value: 'x' },
+  ]));
+  assert.equal(bad.rules.length, 0);
+  assert.ok(bad.problems.some((p) => /does not apply/.test(p)));
+});
+
+test('import accepts to-cc for string, address-book, and decoy-name conditions', () => {
+  const { rules, problems } = sanitizeImport(withConditions([
+    { field: 'to-cc', operator: 'contains', value: 'alias@example.com' },
+    { field: 'to-cc', operator: 'inAddressBook', addressBookId: 'all' },
+    { field: 'to-cc', operator: 'nameShowsOtherAddress' },
+  ]));
+  assert.deepEqual(problems, []);
+  assert.equal(rules[0].conditions.length, 3);
+});
+
+test('import validates size conditions and fingerprints equivalent KB/MB thresholds identically', () => {
+  const ok = sanitizeImport(withConditions([
+    { field: 'size', operator: 'largerThan', size: '5', unit: 'mb' },
+    { field: 'size', operator: 'smallerThan', size: 250, unit: 'KB', negate: true },
+  ]));
+  assert.deepEqual(ok.problems, []);
+  assert.deepEqual(ok.rules[0].conditions, [
+    { operator: 'largerThan', negate: false, field: 'size', size: 5, unit: 'MB' },
+    { operator: 'smallerThan', negate: true, field: 'size', size: 250, unit: 'KB' },
+  ]);
+
+  for (const bad of [
+    { field: 'size', operator: 'largerThan', size: 0, unit: 'MB' },
+    { field: 'size', operator: 'largerThan', size: 5, unit: 'GB' },
+    { field: 'size', operator: 'contains', value: '5' },
+    { field: 'subject', operator: 'largerThan', size: 5, unit: 'MB' },
+  ]) {
+    const res = sanitizeImport(withConditions([bad]));
+    assert.equal(res.rules.length, 0, JSON.stringify(bad));
+    assert.ok(res.problems.length > 0);
+  }
+
+  const oneMb = { ...validRule, conditions: [{ field: 'size', operator: 'largerThan', size: 1, unit: 'MB' }] };
+  const kb1024 = { ...validRule, conditions: [{ field: 'size', operator: 'largerThan', size: 1024, unit: 'KB' }] };
+  const twoMb = { ...validRule, conditions: [{ field: 'size', operator: 'largerThan', size: 2, unit: 'MB' }] };
+  assert.equal(ruleFingerprint(oneMb), ruleFingerprint(kb1024));
+  assert.notEqual(ruleFingerprint(oneMb), ruleFingerprint(twoMb));
+});
+
+test('import accepts removeTag and clearTags and orders clear/remove before tag and move', () => {
+  const rule = {
+    ...validRule,
+    action: undefined,
+    actions: [
+      { type: 'move', folderId: 'done' },
+      { type: 'tag', tagKey: 'waiting' },
+      { type: 'removeTag', tagKey: 'new' },
+      { type: 'clearTags' },
+    ],
+  };
+  const { rules, problems } = sanitizeImport(file({ rules: [rule] }));
+  assert.deepEqual(problems, []);
+  assert.deepEqual(rules[0].actions, [
+    { type: 'clearTags' },
+    { type: 'removeTag', tagKey: 'new' },
+    { type: 'tag', tagKey: 'waiting' },
+    { type: 'move', folderId: 'done' },
+  ]);
+
+  const missingTag = sanitizeImport(file({ rules: [{ ...validRule, action: undefined, actions: [{ type: 'removeTag' }] }] }));
+  assert.equal(missingTag.rules.length, 0);
+  assert.ok(missingTag.problems.some((p) => /needs a tag/.test(p)));
+});
+
+// --- Portable folder references across computers -----------------------------
+
+test('buildExport hashes account names in folderRefs and reconnects them on import', () => {
+  const sourceFolders = [
+    { id: 'acctA://INBOX', accountName: 'alice@work.example', path: '/INBOX' },
+    { id: 'acctA://Archive/Receipts', accountName: 'alice@work.example', path: '/Archive/Receipts' },
+    { id: 'acctB://Unused', accountName: 'Personal', path: '/Unused' },
+  ];
+  const rule = {
+    name: 'File receipts',
+    enabled: true,
+    match: 'all',
+    folderIds: ['acctA://INBOX'],
+    conditions: [{ field: 'subject', operator: 'contains', value: 'receipt' }],
+    actions: [{ type: 'move', folderId: 'acctA://Archive/Receipts' }],
+  };
+
+  assert.equal('folderRefs' in buildExport({ rules: [rule] }), false);
+  const exported = buildExport({ rules: [rule] }, { folders: sourceFolders });
+  const hash = accountHash('alice@work.example');
+  assert.match(hash, /^[0-9a-f]{16}$/);
+  assert.deepEqual(exported.folderRefs, {
+    'acctA://INBOX': { accountHash: hash, path: '/INBOX' },
+    'acctA://Archive/Receipts': { accountHash: hash, path: '/Archive/Receipts' },
+  });
+  // Plain-text account name / email address never appears in folderRefs.
+  assert.equal(JSON.stringify(exported.folderRefs).includes('alice'), false);
+
+  // New computer has completely different folder IDs, same account names (case-insensitive) and paths.
+  const targetFolders = [
+    { id: 'new1://INBOX', accountName: 'Alice@Work.Example', path: '/INBOX' },
+    { id: 'new1://Archive/Receipts', accountName: 'alice@work.example', path: '/Archive/Receipts' },
+    { id: 'new2://INBOX', accountName: 'Personal', path: '/INBOX' },
+  ];
+  const imported = sanitizeImport(exported, { knownFolders: targetFolders });
+  assert.deepEqual(imported.problems, []);
+  assert.equal(imported.remappedFolders, 2);
+  assert.deepEqual(imported.rules[0].folderIds, ['new1://INBOX']);
+  assert.deepEqual(imported.rules[0].actions, [{ type: 'move', folderId: 'new1://Archive/Receipts' }]);
+
+  // Legacy exports carrying plain-text accountName still reconnect when the account matches.
+  const legacyExport = {
+    ...exported,
+    folderRefs: {
+      'acctA://INBOX': { accountName: 'alice@work.example', path: '/INBOX' },
+      'acctA://Archive/Receipts': { accountName: 'alice@work.example', path: '/Archive/Receipts' },
+    },
+  };
+  const legacyImported = sanitizeImport(legacyExport, { knownFolders: targetFolders });
+  assert.deepEqual(legacyImported.problems, []);
+  assert.deepEqual(legacyImported.rules[0].folderIds, ['new1://INBOX']);
+  assert.deepEqual(legacyImported.rules[0].actions, [{ type: 'move', folderId: 'new1://Archive/Receipts' }]);
+});
+
+test('portable import requires an account match, catches id collisions across computers, and skips rules with missing destinations', () => {
+  const workHash = accountHash('Work');
+  const exported = {
+    format: EXPORT_FORMAT,
+    version: 1,
+    folderRefs: {
+      'account1://Spam': { accountHash: workHash, path: '/Spam' },
+      'account1://Receipts': { accountHash: workHash, path: '/Receipts' },
+      'old://Nowhere': { accountHash: workHash, path: '/Nowhere' },
+    },
+    rules: [
+      {
+        name: 'Colliding folder id',
+        folderIds: ['account1://Spam'],
+        conditions: [{ field: 'subject', operator: 'contains', value: 'spam' }],
+        actions: [{ type: 'trash' }],
+      },
+      {
+        name: 'Copy then Delete with missing copy folder',
+        folderIds: ['account1://Spam'],
+        conditions: [{ field: 'subject', operator: 'contains', value: 'invoice' }],
+        actions: [{ type: 'copy', folderId: 'old://Nowhere' }, { type: 'trash' }],
+      },
+    ],
+  };
+
+  // On the target machine, account1 is Personal and account2 is Work:
+  // account1://Spam must remap to account2://Spam rather than binding to Personal!
+  const swappedAccounts = [
+    { id: 'account1://Spam', accountName: 'Personal', path: '/Spam' },
+    { id: 'account2://Spam', accountName: 'Work', path: '/Spam' },
+  ];
+  const res = sanitizeImport(exported, { knownFolders: swappedAccounts });
+  assert.equal(res.rules.length, 1);
+  assert.equal(res.rules[0].name, 'Colliding folder id');
+  assert.deepEqual(res.rules[0].folderIds, ['account2://Spam']);
+  assert.equal(res.remappedFolders, 1);
+  // Copy + Delete with missing Copy folder was skipped entirely rather than becoming Delete only.
+  assert.ok(res.problems.some((p) => /destination folder for "copy"/.test(p)));
+
+  // When Work does not exist on the target machine, neither id collision nor unique path fallback
+  // may bind to Personal's folders.
+  const onlyPersonal = [
+    { id: 'account1://Spam', accountName: 'Personal', path: '/Spam' },
+    { id: 'account1://Receipts', accountName: 'Personal', path: '/Receipts' },
+  ];
+  const noWork = sanitizeImport(
+    {
+      format: EXPORT_FORMAT,
+      version: 1,
+      folderRefs: exported.folderRefs,
+      rules: [
+        {
+          name: 'Move to Work receipts',
+          folderIds: ['account1://Spam'],
+          conditions: [{ field: 'subject', operator: 'contains', value: 'x' }],
+          actions: [{ type: 'move', folderId: 'account1://Receipts' }],
+        },
+      ],
+    },
+    { knownFolders: onlyPersonal },
+  );
+  assert.equal(noWork.rules.length, 0);
+  assert.equal(noWork.remappedFolders, 0);
+  assert.ok(noWork.problems.some((p) => /destination folder for "move"/.test(p)));
+});
+
+// --- Stop later rules, duplicate, and search filter -------------------------
+
+test('stopProcessing survives a round trip and changes the fingerprint only when enabled', () => {
+  const withStop = { ...validRule, stopProcessing: true };
+  assert.notEqual(ruleFingerprint(validRule), ruleFingerprint(withStop));
+  assert.equal(ruleFingerprint(validRule), ruleFingerprint({ ...validRule, stopProcessing: false }));
+  assert.ok(!ruleFingerprint(validRule).includes('stopProcessing'));
+
+  const exported = buildExport({ rules: [withStop, validRule] });
+  assert.equal(exported.rules[0].stopProcessing, true);
+  assert.equal('stopProcessing' in exported.rules[1], false);
+
+  const imported = sanitizeImport(exported);
+  assert.deepEqual(imported.problems, []);
+  assert.equal(imported.rules[0].stopProcessing, true);
+  assert.equal(imported.rules[1].stopProcessing, undefined);
+});
+
+test('duplicateRule deep-clones conditions, actions, and folders without carrying over the rule id', () => {
+  const original = {
+    id: 'orig-1',
+    name: 'Receipts',
+    enabled: true,
+    match: 'all',
+    folderIds: ['inbox'],
+    includeSubfolders: true,
+    stopProcessing: true,
+    schedule: { enabled: true, cron: '0 21 * * *' },
+    conditions: [{ fields: ['reply-to', 'from'], operator: 'domainInList', domains: ['shop.example'] }],
+    actions: [{ type: 'move', folderId: 'accounting' }],
+  };
+  const copy = duplicateRule(original);
+  assert.equal(copy.id, undefined);
+  assert.equal(copy.name, 'Receipts (copy)');
+  assert.equal(copy.stopProcessing, true);
+  assert.deepEqual(copy.folderIds, ['inbox']);
+  assert.deepEqual(copy.conditions, original.conditions);
+  assert.deepEqual(copy.actions, original.actions);
+
+  // Mutating the copy never mutates the original.
+  copy.folderIds.push('other');
+  copy.conditions[0].domains.push('extra.example');
+  copy.actions[0].folderId = 'elsewhere';
+  assert.deepEqual(original.folderIds, ['inbox']);
+  assert.deepEqual(original.conditions[0].domains, ['shop.example']);
+  assert.equal(original.actions[0].folderId, 'accounting');
+});
+
+test('ruleMatchesSearch matches across name, conditions, actions, tags, and folder labels', () => {
+  const rule = {
+    name: 'Newsletter Cleanup',
+    folderIds: ['acc1://INBOX'],
+    conditions: [
+      { field: 'list-unsubscribe', operator: 'contains', value: 'mailto:' },
+      { field: 'size', operator: 'largerThan', size: 5, unit: 'MB' },
+    ],
+    actions: [
+      { type: 'removeTag', tagKey: 'follow-up' },
+      { type: 'move', folderId: 'acc1://Newsletters' },
+    ],
+  };
+  const ctx = {
+    folderLabelsById: new Map([
+      ['acc1://INBOX', 'Work: /INBOX'],
+      ['acc1://Newsletters', 'Work: /Newsletters'],
+    ]),
+    tagLabelsByKey: new Map([['follow-up', 'Follow Up']]),
+  };
+  assert.equal(ruleMatchesSearch(rule, '', ctx), true);
+  assert.equal(ruleMatchesSearch(rule, 'newsletter mailto', ctx), true);
+  assert.equal(ruleMatchesSearch(rule, 'list-unsubscribe follow up', ctx), true);
+  assert.equal(ruleMatchesSearch(rule, 'work 5 mb', ctx), true);
+  assert.equal(ruleMatchesSearch(rule, 'newsletter nonexistent', ctx), false);
 });

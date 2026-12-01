@@ -4,11 +4,14 @@
 
 import {
   FIELDS,
+  CUSTOM_HEADER_OPTION,
   DOMAIN_IN_LIST,
   IN_ADDRESS_BOOK,
   NAME_SHOWS_OTHER_ADDRESS,
   AGE_FIELD,
   AGE_OPERATORS,
+  SIZE_FIELD,
+  SIZE_OPERATORS,
   STATE_FIELDS,
   STATE_OPERATORS,
   TAG_FIELD,
@@ -21,13 +24,20 @@ import {
   AUTH_PASSES,
   AUTH_METHODS,
   ageDays,
+  isCustomHeaderField,
+  normalizeHeaderName,
+  sizeAmount,
+  sizeUnit,
+  unusableValue,
 } from '../src/matcher.js';
 import { ADDRESS_BOOK_FIELDS, ALL_ADDRESS_BOOKS } from '../src/contacts.js';
 import { diagnosticsFilename } from '../src/diagnostics.js';
 import { ACTIONS, ACTIONS_BY_ID, actionsOf, isTerminalAction, orderActions } from '../src/actions.js';
 import { ADVANCED_DEFAULTS, dohOrigin, sanitizeAdvanced } from '../src/settings.js';
 import { DEFAULT_ALLOWLIST, parseDomainList } from '../src/domains.js';
-import { buildExport, exportFilename, sanitizeImport } from '../src/rules.js';
+import { buildExport, duplicateRule, exportFilename, ruleMatchesSearch, sanitizeImport } from '../src/rules.js';
+import { relativeTimeParts } from '../src/scan.js';
+import { importThunderbirdFilters, isThunderbirdFilterFile } from '../src/tb-filters.js';
 import { collapsedTree, folderDepth, folderMatchesFilter, resolveRuleFolders, treeGuides } from '../src/folders.js';
 import { describeCron, nextRun, parseCron } from '../src/cron.js';
 import { applyI18n, formatList, plural, t } from '../src/i18n.js';
@@ -82,6 +92,7 @@ const statusEl = $('#status');
 
 let folders = []; // [{ id, label, accountId, accountName, path, name, depth }]
 let guides = new Map(); // folder id -> treeGuides() entry, rebuilt with `folders`
+let runState = {}; // rule id -> { lastRunAt, lastCatchUpAt, lastStatus }
 
 /**
  * Address-book access is an optional permission, asked for only when someone
@@ -138,6 +149,7 @@ function fillBookFieldSelect(select, current) {
 
 function refreshBookRows() {
   for (const row of rulesEl.querySelectorAll('.condition')) row.syncBooks?.();
+  refreshRuleStatuses();
 }
 
 function requestBookAccess() {
@@ -173,6 +185,7 @@ async function loadDnsAccess() {
 
 function refreshDnsRows() {
   for (const row of rulesEl.querySelectorAll('.condition')) row.syncDns?.();
+  refreshRuleStatuses();
 }
 
 function requestDnsAccess() {
@@ -237,6 +250,7 @@ function fillTagSelect(select, currentKey) {
 
 function refreshTagRows() {
   for (const row of rulesEl.querySelectorAll('.action, .condition')) row.syncTags?.();
+  refreshRuleStatuses();
 }
 
 function requestTagAccess() {
@@ -282,14 +296,27 @@ function saveCollapsed(ids, key = COLLAPSED_KEY) {
 let collapsed = loadCollapsed();
 const collapsedFolders = loadCollapsed(COLLAPSED_FOLDERS_KEY);
 
+/** Lowercased, deduplicated identity emails of a Thunderbird account. */
+function emailsOfAccount(account) {
+  return [
+    ...new Set(
+      (account?.identities ?? [])
+        .map((id) => String(id?.email ?? '').trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+}
+
 /** One picker entry. `label` is the full "Account: /path" form, for tooltips. */
-function folderEntry(folder, accountName) {
+function folderEntry(folder, accountName, accountEmails = [], accountType = '') {
   const path = folder.path;
   return {
     id: folder.id,
     label: `${accountName}: ${path}`,
     accountId: folder.accountId,
     accountName,
+    accountEmails,
+    accountType,
     path,
     name: folder.name || path.split('/').filter(Boolean).pop() || path,
     depth: folderDepth(path),
@@ -300,7 +327,7 @@ function folderEntry(folder, accountName) {
 /** Build a flat, labelled folder list for the <select>s, across all accounts. */
 async function loadFolders() {
   const accounts = await messenger.accounts.list();
-  const nameByAccount = new Map(accounts.map((a) => [a.id, a.name]));
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
   const flat = [];
 
   // Preferred path: the flat folder query (Thunderbird 121+). One call, every folder.
@@ -309,7 +336,8 @@ async function loadFolders() {
       const all = await messenger.folders.query({});
       for (const f of all) {
         if (!f.id || !f.path || f.path === '/') continue;
-        flat.push(folderEntry(f, nameByAccount.get(f.accountId) ?? ''));
+        const acct = accountById.get(f.accountId);
+        flat.push(folderEntry(f, acct?.name ?? '', emailsOfAccount(acct), acct?.type ?? ''));
       }
       if (flat.length) {
         // Grouped by account in the account list's order; the query keeps each
@@ -326,14 +354,14 @@ async function loadFolders() {
 
   // Fallback: walk each account's tree, explicitly requesting subfolders.
   const withSubs = await messenger.accounts.list(true);
-  const walk = (folder, accountName) => {
+  const walk = (folder, accountName, accountEmails, accountType) => {
     if (folder.id && folder.path && folder.path !== '/') {
-      flat.push(folderEntry(folder, accountName));
+      flat.push(folderEntry(folder, accountName, accountEmails, accountType));
     }
-    for (const child of folder.subFolders ?? []) walk(child, accountName);
+    for (const child of folder.subFolders ?? []) walk(child, accountName, accountEmails, accountType);
   };
   for (const account of withSubs) {
-    walk(account.rootFolder ?? account, account.name);
+    walk(account.rootFolder ?? account, account.name, emailsOfAccount(account), account.type ?? '');
   }
   folders = flat;
   guides = treeGuides(folders);
@@ -381,6 +409,8 @@ function guideBackground(guide) {
 const ARROWS = { open: '\u25BC\uFE0E ', closed: '\u25B6\uFE0E ' };
 /** A collapsed account sits in `collapsedFolders` under this prefix and its id. */
 const ACCOUNT_PREFIX = 'account:';
+/** The `accountId` of the group that lists folder ids this profile lacks. */
+const MISSING_FOLDERS_GROUP = '(missing)';
 
 /**
  * Write one folder option. Indentation is CSS padding, so levels line up and a
@@ -433,6 +463,29 @@ function fillFolderSelect(select, selectedIds = []) {
     opt.selected = selectedIds.includes(f.id);
     group.append(opt);
   }
+
+  // Keep an id that is not in this profile visible, like fillBookSelect does.
+  // Without an option of its own, a deleted or renamed folder dropped out of
+  // the rule on the next Save, and a move or copy action showed the first
+  // folder of the list and stored it.
+  const known = new Set(folders.map((f) => f.id));
+  const missing = [...new Set(selectedIds.map(String))].filter((id) => id && !known.has(id));
+  if (missing.length === 0) return;
+  const lost = document.createElement('optgroup');
+  lost.label = t('folders_missing');
+  lost.dataset.name = lost.label;
+  lost.dataset.accountId = MISSING_FOLDERS_GROUP;
+  for (const id of missing) {
+    const opt = document.createElement('option');
+    opt.value = id;
+    // A folder id is `accountId://path`: the path is what the user knows.
+    opt.textContent = id.replace(/^[^:/]*:\/\//, '/');
+    opt.title = id;
+    opt.selected = true;
+    opt.classList.add('missing-folder');
+    lost.append(opt);
+  }
+  select.append(lost);
 }
 
 /**
@@ -617,13 +670,23 @@ function fillDomainFieldSelect(select, cond) {
   if (!DOMAIN_FIELD_SETS.some((s) => s.value === current)) select.value = 'reply-to,from';
 }
 
+/** Field choices offered in the condition picker, with "Custom header…" grouped with the headers. */
+const PICKER_FIELDS = (() => {
+  const list = [...FIELDS];
+  const afterSender = list.indexOf('sender');
+  if (afterSender >= 0) list.splice(afterSender + 1, 0, CUSTOM_HEADER_OPTION);
+  else list.push(CUSTOM_HEADER_OPTION);
+  return Object.freeze(list);
+})();
+
 function fillFieldSelect(select, value) {
   select.innerHTML = '';
-  for (const field of FIELDS) {
+  const selected = isCustomHeaderField(value) ? CUSTOM_HEADER_OPTION : value;
+  for (const field of PICKER_FIELDS) {
     const opt = document.createElement('option');
     opt.value = field;
     opt.textContent = fieldLabel(field);
-    opt.selected = field === value;
+    opt.selected = field === selected;
     select.append(opt);
   }
 }
@@ -641,7 +704,7 @@ const GREY_FIELD_REASONS = {
 function greyOtherFields(select, mode) {
   const offered = new Set([...select.options].map((o) => o.value));
   const [bothHeaders] = DOMAIN_FIELD_SETS;
-  for (const { value, label } of [...FIELDS.map((f) => ({ value: f, label: fieldLabel(f) })), bothHeaders]) {
+  for (const { value, label } of [...PICKER_FIELDS.map((f) => ({ value: f, label: fieldLabel(f) })), bothHeaders]) {
     if (offered.has(value)) continue;
     const isSet = value === bothHeaders.value;
     const opt = document.createElement('option');
@@ -659,6 +722,7 @@ function greyOtherFields(select, mode) {
  */
 const GREY_OPERATORS = {
   age: { suffix: 'op_ageOnly', reason: 'op_ageOnlyReason' },
+  size: { suffix: 'op_sizeOnly', reason: 'op_sizeOnlyReason' },
   state: { suffix: null, reason: 'op_stateOnlyReason' },
   tag: { suffix: 'op_tagOnly', reason: 'op_tagOnlyReason' },
   priority: { suffix: null, reason: 'op_priorityOnlyReason' },
@@ -678,13 +742,18 @@ const stateLabel = (field, operator) => t(`state_${field}_${operator}`);
 function renderCondition(container, cond = {}) {
   const node = $('#condition-template').content.firstElementChild.cloneNode(true);
   const fieldSelect = $('.cond-field', node);
+  const customHeaderInput = $('.cond-custom-header', node);
   const op = $('.cond-op', node);
-  fillFieldSelect(fieldSelect, cond.field ?? 'reply-to');
+  const initialField = isCustomHeaderField(cond.field) ? CUSTOM_HEADER_OPTION : (cond.field ?? 'reply-to');
+  fillFieldSelect(fieldSelect, initialField);
+  customHeaderInput.value = isCustomHeaderField(cond.field) ? cond.field : '';
   op.value = cond.operator ?? 'contains';
   $('.cond-negate', node).checked = !!cond.negate;
   $('.cond-value', node).value = cond.value ?? '';
   $('.cond-domains', node).value = (cond.domains ?? []).join('\n');
   $('.cond-days', node).value = ageDays(cond) ?? '';
+  $('.cond-size', node).value = sizeAmount(cond) ?? '';
+  $('.cond-size-unit', node).value = sizeUnit(cond) ?? 'MB';
   // A new priority row starts on High: the level people most often filter on.
   $('.cond-priority', node).value = PRIORITY_LEVELS.includes(cond.value) ? cond.value : 'high';
   // A new authentication row starts on DKIM: the check the add-on runs itself.
@@ -745,26 +814,29 @@ function renderCondition(container, cond = {}) {
     const isAddress = isBook || isName;
     const nextMode = isList ? 'list' : isAddress ? 'address' : 'plain';
     if (nextMode !== mode) {
-      const previous = mode === null ? (cond.field ?? cond.fields?.[0]) : fieldSelect.value;
+      const previous = mode === null ? (cond.fields?.[0] ?? initialField) : fieldSelect.value;
       if (isList) fillDomainFieldSelect(fieldSelect, cond);
       else if (isAddress) fillBookFieldSelect(fieldSelect, previous);
-      else fillFieldSelect(fieldSelect, FIELDS.includes(previous) ? previous : 'reply-to');
+      else fillFieldSelect(fieldSelect, PICKER_FIELDS.includes(previous) ? previous : 'reply-to');
       greyOtherFields(fieldSelect, nextMode);
       mode = nextMode;
     }
 
-    // Age, the three states, tag, and priority each take their own operators
-    // and nothing else. Every other field takes the rest. An operator that the
-    // field rules out stays in the list, greyed and under its own heading, with
-    // the reason on hover.
+    // Age, size, the three states, tag, priority, and auth each take their own
+    // operators and nothing else. Every other field takes the rest. An operator
+    // that the field rules out stays in the list, greyed and under its own
+    // heading, with the reason on hover.
     const field = fieldSelect.value;
     const isAge = field === AGE_FIELD;
+    const isSize = field === SIZE_FIELD;
+    const isCustom = field === CUSTOM_HEADER_OPTION;
     const isState = STATE_FIELDS.includes(field);
     const isTag = field === TAG_FIELD;
     const isPriority = field === PRIORITY_FIELD;
     const isAuth = field === AUTH_FIELD;
     const kindOf = (value) => {
       if (value in AGE_OPERATORS) return 'age';
+      if (value in SIZE_OPERATORS) return 'size';
       if (value in STATE_OPERATORS) return 'state';
       if (value === PRIORITY_IS) return 'priority';
       if (value === AUTH_PASSES) return 'auth';
@@ -772,6 +844,7 @@ function renderCondition(container, cond = {}) {
     };
     let kind = 'plain';
     if (isAge) kind = 'age';
+    else if (isSize) kind = 'size';
     else if (isState) kind = 'state';
     else if (isTag) kind = 'tag';
     else if (isPriority) kind = 'priority';
@@ -799,6 +872,7 @@ function renderCondition(container, cond = {}) {
     if (kindOf(op.value) !== kind) {
       op.value = {
         age: AGE_OPERATORS.olderThan,
+        size: SIZE_OPERATORS.largerThan,
         state: STATE_OPERATORS.isOn,
         tag: HAS_TAG,
         priority: PRIORITY_IS,
@@ -812,9 +886,11 @@ function renderCondition(container, cond = {}) {
     negate.closest('label').classList.toggle('hidden', isState);
     if (isState) negate.checked = false;
 
+    customHeaderInput.classList.toggle('hidden', !isCustom);
+    $('.cond-custom-header-hint', node).classList.toggle('hidden', !isCustom);
     $('.cond-domains', node).classList.toggle('hidden', !isList);
     $('.cond-value', node).classList.toggle(
-      'hidden', isList || isAge || isAddress || isState || isTag || isPriority || isAuth,
+      'hidden', isList || isAge || isSize || isAddress || isState || isTag || isPriority || isAuth,
     );
     $('.cond-priority', node).classList.toggle('hidden', !isPriority);
     $('.cond-priority-hint', node).classList.toggle('hidden', !isPriority);
@@ -826,6 +902,8 @@ function renderCondition(container, cond = {}) {
     $('.cond-state-hint', node).classList.toggle('hidden', !isState && !isTag);
     $('.cond-days', node).classList.toggle('hidden', !isAge);
     $('.cond-days-unit', node).classList.toggle('hidden', !isAge);
+    $('.cond-size', node).classList.toggle('hidden', !isSize);
+    $('.cond-size-unit', node).classList.toggle('hidden', !isSize);
     node.syncBooks();
     node.syncTags();
   };
@@ -914,28 +992,344 @@ function renderAction(container, action = {}) {
   container.append(node);
 }
 
+/** Format a timestamp into a short relative phrase ("just now", "8 min ago", …). */
+function formatRelativeAge(timestamp) {
+  const parts = relativeTimeParts(timestamp);
+  if (!parts) return '';
+  if (parts.unit === 'justNow') return t('meta_justNow');
+  if (parts.unit === 'minutes') return plural('meta_minutesAgo', parts.value, parts.value);
+  if (parts.unit === 'hours') return plural('meta_hoursAgo', parts.value, parts.value);
+  return plural('meta_daysAgo', parts.value, parts.value);
+}
+
+/**
+ * The permissions a rule card's conditions need and don't have. A condition
+ * that lacks its permission never matches, so the card says so.
+ */
+function missingAccess(node) {
+  const conds = [...node.querySelectorAll('.condition')];
+  return {
+    book: !bookAccess && conds.some((c) => $('.cond-op', c).value === IN_ADDRESS_BOOK),
+    dns:
+      !dnsAccess &&
+      Boolean($('#adv-auth-own')?.checked) &&
+      conds.some((c) => $('.cond-field', c).value === AUTH_FIELD && $('.cond-auth', c).value !== 'spf'),
+  };
+}
+
+/** Update the quiet status line + warning indicator on one rule card. */
+function refreshRuleStatus(node) {
+  const textEl = $('.rule-meta-text', node);
+  const warnEl = $('.rule-meta-warn', node);
+  if (!textEl || !warnEl) return;
+
+  const id = $('.rule-id', node).value;
+  const state = id ? runState?.[id] : null;
+  const status = state?.lastStatus;
+
+  if (status?.at) {
+    const when = formatRelativeAge(status.at);
+    const counts = [plural('meta_matched', status.matched, status.matched)];
+    if (status.affected !== status.matched) {
+      counts.push(plural('meta_actioned', status.affected, status.affected));
+    }
+    textEl.textContent = `${t('meta_lastRan', when)} · ${counts.join(' · ')}`;
+  } else if (state?.lastRunAt) {
+    textEl.textContent = t('meta_lastRan', formatRelativeAge(state.lastRunAt));
+  } else {
+    textEl.textContent = t('meta_neverRan');
+  }
+
+  const warnings = [];
+  if (status?.error) {
+    warnings.push(t('meta_warnErrors'));
+  }
+  const missing = missingAccess(node);
+  if (missing.book) warnings.push(t('meta_warnBookAccess'));
+  if (missing.dns) warnings.push(t('meta_warnDnsAccess'));
+  // The grant buttons sit on the status line, so a collapsed card offers them too.
+  $('.rule-meta-grant-book', node)?.classList.toggle('hidden', !missing.book);
+  $('.rule-meta-grant-dns', node)?.classList.toggle('hidden', !missing.dns);
+  if (warnings.length > 0) {
+    warnEl.textContent = `⚠ ${warnings.join(' · ')}`;
+    warnEl.classList.remove('hidden');
+  } else {
+    warnEl.textContent = '';
+    warnEl.classList.add('hidden');
+  }
+}
+
+function refreshRuleStatuses() {
+  for (const node of rulesEl.querySelectorAll('.rule')) refreshRuleStatus(node);
+}
+
+async function reloadRunState() {
+  try {
+    const stored = await messenger.storage.local.get({ runState: {} });
+    runState = stored?.runState && typeof stored.runState === 'object' ? stored.runState : {};
+  } catch {
+    runState = {};
+  }
+  refreshRuleStatuses();
+}
+
+/** Enable/disable up/down buttons based on position and active rule search filter. */
+function syncOrderButtons() {
+  const filtering = ($('#rule-filter')?.value ?? '').trim() !== '';
+  const cards = [...rulesEl.querySelectorAll('.rule')];
+  cards.forEach((card, index) => {
+    const up = $('.move-up', card);
+    const down = $('.move-down', card);
+    if (up) up.disabled = filtering || index === 0;
+    if (down) down.disabled = filtering || index === cards.length - 1;
+  });
+}
+
+/**
+ * Moving a card in the DOM drops keyboard focus to the page. Put it back on
+ * the arrow that was pressed, or on the other one when the card reached an end
+ * of the list and that arrow is off.
+ */
+function focusOrderButton(card, pressed) {
+  const same = $(pressed, card);
+  const other = $(pressed === '.move-up' ? '.move-down' : '.move-up', card);
+  (same && !same.disabled ? same : other)?.focus();
+}
+
+/** Filter visible rule cards by the search box at the top of the rules list. */
+function applyRuleFilter() {
+  const query = $('#rule-filter')?.value ?? '';
+  const filtering = query.trim() !== '';
+  const cards = [...rulesEl.querySelectorAll('.rule')];
+  const folderLabelsById = new Map(folders.map((f) => [f.id, f.label]));
+  const tagLabelsByKey = new Map(tags.map((item) => [item.key, item.tag]));
+
+  let shown = 0;
+  for (const card of cards) {
+    if (!filtering) {
+      card.classList.remove('filtered-out');
+      shown += 1;
+      continue;
+    }
+    const rule = collectRule(card);
+    const matches = ruleMatchesSearch(rule, query, {
+      folderLabelsById,
+      tagLabelsByKey,
+      extraText: ruleSummary(card),
+    });
+    card.classList.toggle('filtered-out', !matches);
+    if (matches) shown += 1;
+  }
+
+  const countEl = $('#rule-filter-count');
+  if (countEl) {
+    if (!filtering) countEl.textContent = '';
+    else if (shown === 0) countEl.textContent = t('options_filterNoMatches');
+    else countEl.textContent = t('options_filterShowing', shown, cards.length);
+  }
+  syncOrderButtons();
+}
+
+/** Ensure a rule card is visible (clearing any hiding search filter) and expanded before focusing inside it. */
+function revealRuleCard(node) {
+  if (node.classList.contains('filtered-out') && $('#rule-filter')?.value) {
+    $('#rule-filter').value = '';
+    applyRuleFilter();
+  }
+  setCollapsed(node, false);
+}
+
+/**
+ * True, with the field focused and a message shown, when a custom header
+ * condition of the card has no valid header name. Collecting such a card
+ * stores a blank field, which a new card then shows as another field.
+ */
+function refuseBadCustomHeader(node) {
+  const badCustom = [...node.querySelectorAll('.condition')].find(
+    (c) => $('.cond-field', c).value === CUSTOM_HEADER_OPTION && !normalizeHeaderName($('.cond-custom-header', c).value),
+  );
+  if (!badCustom) return false;
+  const name = $('.rule-name', node).value.trim() || t('common_untitledRule');
+  revealRuleCard(node);
+  $('.cond-custom-header', badCustom)?.focus();
+  flash(t('status_notSavedCustomHeader', name), true);
+  return true;
+}
+
+/** Run a side-effect-free dry run for one card (saved or unsaved) and render its preview. */
+async function testRuleCard(node) {
+  const name = $('.rule-name', node).value.trim() || t('common_untitledRule');
+  if (refuseBadCustomHeader(node)) return;
+
+  const rule = collectRule(node);
+  if (rule.folderIds.length === 0) {
+    revealRuleCard(node);
+    $('.folder-filter', node)?.focus();
+    flash(t('status_testNoFolder', name), true);
+    return;
+  }
+
+  const panel = $('.test-results', node);
+  const summaryEl = $('.test-results-summary', node);
+  const noteEl = $('.test-results-note', node);
+  const listEl = $('.test-results-list', node);
+  const btn = $('.test-rule', node);
+
+  panel.classList.remove('hidden', 'has-error');
+  noteEl.classList.add('hidden');
+  noteEl.classList.remove('warn');
+  noteEl.textContent = '';
+  listEl.innerHTML = '';
+  summaryEl.textContent = t('test_running');
+  btn.disabled = true;
+
+  try {
+    const res = await messenger.runtime.sendMessage({ command: 'testRule', rule });
+    if (!res?.ok) throw new Error(res?.error || t('test_unknownError'));
+
+    summaryEl.textContent = plural('test_summary', res.matched, res.matched, res.scanned);
+
+    const notes = [];
+    let hasWarn = false;
+    if (res.truncated) notes.push(t('test_truncated', res.samples.length));
+    if (res.skippedHeaders > 0) {
+      notes.push(plural('test_skippedHeaders', res.skippedHeaders, res.skippedHeaders));
+      hasWarn = true;
+    }
+    if (res.skippedBodies > 0) {
+      notes.push(plural('test_skippedBodies', res.skippedBodies, res.skippedBodies));
+      hasWarn = true;
+    }
+    if (res.authPending > 0) {
+      notes.push(plural('test_authPending', res.authPending, res.authPending));
+    }
+    if (res.scanFailed && !hasWarn) {
+      notes.push(t('test_scanErrors'));
+      hasWarn = true;
+    }
+    // A condition without its permission never matches, so a count of 0 here
+    // says nothing about the messages.
+    const missing = missingAccess(node);
+    if (missing.book) notes.push(t('meta_warnBookAccess'));
+    if (missing.dns) notes.push(t('meta_warnDnsAccess'));
+    if (missing.book || missing.dns) hasWarn = true;
+    if (res.matched === 0 && notes.length === 0) {
+      notes.push(t('test_noMatches'));
+    }
+    if (notes.length > 0) {
+      noteEl.textContent = notes.join(' ');
+      noteEl.classList.toggle('warn', hasWarn);
+      noteEl.classList.remove('hidden');
+    }
+    panel.classList.toggle('has-error', hasWarn);
+
+    const folderById = new Map(folders.map((f) => [f.id, f.label]));
+    for (const sample of res.samples ?? []) {
+      const li = document.createElement('li');
+      li.className = 'test-results-item';
+
+      const subj = document.createElement('span');
+      subj.className = 'test-sample-subject';
+      subj.textContent = sample.subject || t('test_noSubject');
+
+      const dateEl = document.createElement('span');
+      dateEl.className = 'test-sample-date';
+      if (sample.date) {
+        const parsed = new Date(sample.date);
+        if (!Number.isNaN(parsed.getTime())) {
+          dateEl.textContent = parsed.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+        }
+      }
+
+      const meta = document.createElement('div');
+      meta.className = 'test-sample-meta';
+      if (sample.from) {
+        const fromEl = document.createElement('span');
+        fromEl.className = 'test-sample-from';
+        fromEl.textContent = sample.from;
+        meta.append(fromEl);
+      }
+      const folderLabel = sample.folderId ? (folderById.get(sample.folderId) ?? sample.folderId) : '';
+      if (folderLabel) {
+        const folderEl = document.createElement('span');
+        folderEl.className = 'test-sample-folder';
+        folderEl.textContent = folderLabel;
+        meta.append(folderEl);
+      }
+
+      li.append(subj, dateEl, meta);
+      listEl.append(li);
+    }
+  } catch (e) {
+    panel.classList.add('has-error');
+    summaryEl.textContent = t('test_failed', e.message);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 /**
  * `saved` is true only for a rule drawn from storage. The Run button runs the
  * stored rule, so a card that differs from it must be saved first: otherwise a
  * rule just switched from Delete to Tag would still delete.
  */
-function renderRule(rule = {}, saved = false) {
+function renderRule(rule = {}, saved = false, insertAfter = null) {
   const node = $('#rule-template').content.firstElementChild.cloneNode(true);
   if (!saved) node.dataset.unsaved = 'true';
   const markUnsaved = (event) => {
-    // The folder filter and the collapse arrow change the view, not the rule.
-    if (event.target.closest('.folder-filter, .rule-collapse, .run-rule')) return;
+    // View and preview controls do not change the rule.
+    if (
+      event.target.closest(
+        '.folder-filter, .rule-collapse, .run-rule, .test-rule, .test-results-close, .move-up, .move-down, .dup-rule',
+      )
+    ) {
+      return;
+    }
     if (event.type === 'click' && !event.target.closest('button')) return;
     node.dataset.unsaved = 'true';
+    refreshRuleStatus(node);
   };
   for (const type of ['input', 'change', 'click']) node.addEventListener(type, markUnsaved);
+  $('.test-rule', node).addEventListener('click', () => testRuleCard(node));
+  $('.rule-meta-grant-book', node).addEventListener('click', requestBookAccess);
+  $('.rule-meta-grant-dns', node).addEventListener('click', requestDnsAccess);
+  $('.test-results-close', node).addEventListener('click', () => {
+    $('.test-results', node).classList.add('hidden');
+  });
   $('.run-rule', node).addEventListener('click', () => runRuleNow(node));
+  $('.move-up', node).addEventListener('click', () => {
+    const prev = node.previousElementSibling;
+    if (!prev) return;
+    prev.before(node);
+    syncOrderButtons();
+    focusOrderButton(node, '.move-up');
+    flash(t('status_orderChanged'));
+  });
+  $('.move-down', node).addEventListener('click', () => {
+    const next = node.nextElementSibling;
+    if (!next) return;
+    next.after(node);
+    syncOrderButtons();
+    focusOrderButton(node, '.move-down');
+    flash(t('status_orderChanged'));
+  });
+  $('.dup-rule', node).addEventListener('click', () => {
+    if (refuseBadCustomHeader(node)) return;
+    const copy = duplicateRule(collectRule(node));
+    const card = renderRule(copy, false, node);
+    setCollapsed(card, false);
+    applyRuleFilter();
+    $('.rule-name', card).focus();
+    $('.rule-name', card).select();
+    flash(t('status_ruleDuplicated', copy.name));
+  });
   $('.rule-id', node).value = rule.id ?? crypto.randomUUID();
   $('.rule-name', node).value = rule.name ?? t('rule_newName');
   $('.rule-enabled', node).checked = rule.enabled !== false;
   $('.rule-match', node).value = rule.match ?? 'any';
   fillFolderSelect($('.rule-folders', node), rule.folderIds ?? []);
   $('.rule-subfolders', node).checked = rule.includeSubfolders === true;
+  $('.rule-stop', node).checked = rule.stopProcessing === true;
 
   const condContainer = $('.conditions', node);
   const conds = rule.conditions?.length ? rule.conditions : [{}];
@@ -963,6 +1357,7 @@ function renderRule(rule = {}, saved = false) {
     collapsed.delete($('.rule-id', node).value);
     saveCollapsed(collapsed);
     node.remove();
+    applyRuleFilter();
   });
 
   const collapseButton = $('.rule-collapse', node);
@@ -970,9 +1365,13 @@ function renderRule(rule = {}, saved = false) {
     setCollapsed(node, !node.classList.contains('collapsed')),
   );
 
-  rulesEl.append(node);
+  if (insertAfter) insertAfter.after(node);
+  else rulesEl.append(node);
+  refreshRuleStatus(node);
+  syncOrderButtons();
   // Restore the remembered view state. A rule the user just added stays open.
   if (rule.id && collapsed.has(rule.id)) setCollapsed(node, true);
+  return node;
 }
 
 /**
@@ -1013,7 +1412,9 @@ function ruleSummary(node) {
   const conditions = [...node.querySelectorAll('.condition')].map((c) => {
     // A multi-field set is stored comma-joined; read it back as prose.
     const value = $('.cond-field', c).value;
-    const field = fieldsLabel(value);
+    const field = value === CUSTOM_HEADER_OPTION
+      ? ($('.cond-custom-header', c).value.trim() || fieldLabel(CUSTOM_HEADER_OPTION))
+      : fieldsLabel(value);
     const negate = $('.cond-negate', c).checked;
     const operator = $('.cond-op', c).value;
     // The operator's own text, before syncRow greyed or renamed it.
@@ -1023,6 +1424,11 @@ function ruleSummary(node) {
     if (value === AGE_FIELD) {
       const days = $('.cond-days', c).value || '?';
       return plural('summary_age', Number(days), field, op, days);
+    }
+    if (value === SIZE_FIELD) {
+      const amount = $('.cond-size', c).value || '?';
+      const unit = $('.cond-size-unit', c).value || 'MB';
+      return t('summary_size', field, op, amount, unit);
     }
     if (STATE_FIELDS.includes(value)) return stateLabel(value, operator);
     if (value === TAG_FIELD) return t(negate ? 'summary_notHasTag' : 'summary_hasTag', tagLabel(c.dataset.tagKey));
@@ -1056,6 +1462,7 @@ function ruleSummary(node) {
   ).map((a) => {
     const def = ACTIONS_BY_ID[a.type];
     if (!def) return t('summary_noAction');
+    if (a.type === 'removeTag') return t('summary_removeTagAction', tagLabel(a.tagKey));
     return def.needsTag ? t('summary_tagAction', tagLabel(a.tagKey)) : def.label;
   });
   const folderCount = $('.rule-folders', node).selectedOptions.length;
@@ -1065,8 +1472,9 @@ function ruleSummary(node) {
 
   const cron = $('.rule-schedule-on', node).checked ? parseCron($('.rule-cron', node).value) : null;
   const when = cron?.ok ? ` · ${describeCron(cron)}` : '';
+  const stop = $('.rule-stop', node).checked ? ` · ${t('summary_stopProcessing')}` : '';
 
-  return `${what} → ${actions.join(' + ') || t('summary_noAction')} · ${where}${when}`;
+  return `${what} → ${actions.join(' + ') || t('summary_noAction')} · ${where}${stop}${when}`;
 }
 
 function setCollapsed(node, isCollapsed) {
@@ -1130,61 +1538,82 @@ function collectActions(node, ruleName, rejected) {
   return actions;
 }
 
+/** Read one rule card's DOM back into a rule object. */
+function collectRule(node, rejected = []) {
+  const name = $('.rule-name', node).value.trim() || t('common_untitledRule');
+  const actions = collectActions(node, name, rejected);
+  return {
+    id: $('.rule-id', node).value || crypto.randomUUID(),
+    name,
+    enabled: $('.rule-enabled', node).checked,
+    match: $('.rule-match', node).value,
+    folderIds: [...$('.rule-folders', node).selectedOptions].map((o) => o.value),
+    includeSubfolders: $('.rule-subfolders', node).checked,
+    ...($('.rule-stop', node).checked ? { stopProcessing: true } : {}),
+    ...(scheduleFrom(node) ? { schedule: scheduleFrom(node) } : {}),
+    conditions: [...node.querySelectorAll('.condition')].map((c) => {
+      const operator = $('.cond-op', c).value;
+      const condition = {
+        field: $('.cond-field', c).value,
+        operator,
+        negate: $('.cond-negate', c).checked,
+      };
+      if (condition.field === AGE_FIELD) {
+        // A missing or zero day count is stored as-is and never matches (the
+        // matcher guards it); the user is told rather than silently fixed.
+        const raw = $('.cond-days', c).value.trim();
+        const days = ageDays({ days: raw });
+        condition.days = days ?? 0;
+        if (days === null) rejected.push(raw ? t('reject_ageDays', raw) : t('reject_ageDaysEmpty'));
+      } else if (condition.field === SIZE_FIELD) {
+        const raw = $('.cond-size', c).value.trim();
+        const amount = sizeAmount({ size: raw });
+        const unit = sizeUnit({ unit: $('.cond-size-unit', c).value }) ?? 'MB';
+        condition.size = amount ?? 0;
+        condition.unit = unit;
+        if (amount === null) rejected.push(raw ? t('reject_size', raw) : t('reject_sizeEmpty'));
+      } else if (condition.field === CUSTOM_HEADER_OPTION) {
+        const rawName = $('.cond-custom-header', c).value.trim();
+        const normalized = normalizeHeaderName(rawName);
+        condition.field = normalized ?? '';
+        if (!normalized) {
+          rejected.push(rawName ? t('reject_customHeader', rawName) : t('reject_customHeaderEmpty'));
+        }
+        condition.value = $('.cond-value', c).value;
+        noteUnusableValue(condition, rejected);
+      } else if (STATE_FIELDS.includes(condition.field)) {
+        condition.negate = false;
+      } else if (condition.field === TAG_FIELD) {
+        // A missing tag is stored as-is and never matches (the matcher guards it).
+        condition.tagKey = c.dataset.tagKey || '';
+        if (!condition.tagKey) rejected.push(t('reject_tagConditionNoTag'));
+      } else if (condition.field === PRIORITY_FIELD) {
+        condition.value = $('.cond-priority', c).value;
+      } else if (condition.field === AUTH_FIELD) {
+        condition.value = $('.cond-auth', c).value;
+      } else if (operator === IN_ADDRESS_BOOK) {
+        condition.addressBookId = c.dataset.bookId || ALL_ADDRESS_BOOKS;
+      } else if (operator === DOMAIN_IN_LIST) {
+        condition.fields = $('.cond-field', c).value.split(',');
+        delete condition.field;
+        // parseDomainList drops anything malformed, so a stray blank line can
+        // never become an entry that matches every message.
+        const { domains, invalid } = parseDomainList($('.cond-domains', c).value);
+        condition.domains = domains;
+        rejected.push(...invalid);
+      } else if (operator !== NAME_SHOWS_OTHER_ADDRESS) {
+        condition.value = $('.cond-value', c).value;
+        noteUnusableValue(condition, rejected);
+      }
+      return condition;
+    }),
+    actions,
+  };
+}
+
 /** Read the DOM back into a config object. */
 function collectConfig(rejected = []) {
-  const rules = [...rulesEl.querySelectorAll('.rule')].map((node) => {
-    const name = $('.rule-name', node).value.trim() || t('common_untitledRule');
-    const actions = collectActions(node, name, rejected);
-    return {
-      id: $('.rule-id', node).value || crypto.randomUUID(),
-      name,
-      enabled: $('.rule-enabled', node).checked,
-      match: $('.rule-match', node).value,
-      folderIds: [...$('.rule-folders', node).selectedOptions].map((o) => o.value),
-      includeSubfolders: $('.rule-subfolders', node).checked,
-      ...(scheduleFrom(node) ? { schedule: scheduleFrom(node) } : {}),
-      conditions: [...node.querySelectorAll('.condition')].map((c) => {
-        const operator = $('.cond-op', c).value;
-        const condition = {
-          field: $('.cond-field', c).value,
-          operator,
-          negate: $('.cond-negate', c).checked,
-        };
-        if (condition.field === AGE_FIELD) {
-          // A missing or zero day count is stored as-is and never matches (the
-          // matcher guards it); the user is told rather than silently fixed.
-          const raw = $('.cond-days', c).value.trim();
-          const days = ageDays({ days: raw });
-          condition.days = days ?? 0;
-          if (days === null) rejected.push(raw ? t('reject_ageDays', raw) : t('reject_ageDaysEmpty'));
-        } else if (STATE_FIELDS.includes(condition.field)) {
-          condition.negate = false;
-        } else if (condition.field === TAG_FIELD) {
-          // A missing tag is stored as-is and never matches (the matcher guards it).
-          condition.tagKey = c.dataset.tagKey || '';
-          if (!condition.tagKey) rejected.push(t('reject_tagConditionNoTag'));
-        } else if (condition.field === PRIORITY_FIELD) {
-          condition.value = $('.cond-priority', c).value;
-        } else if (condition.field === AUTH_FIELD) {
-          condition.value = $('.cond-auth', c).value;
-        } else if (operator === IN_ADDRESS_BOOK) {
-          condition.addressBookId = c.dataset.bookId || ALL_ADDRESS_BOOKS;
-        } else if (operator === DOMAIN_IN_LIST) {
-          condition.fields = $('.cond-field', c).value.split(',');
-          delete condition.field;
-          // parseDomainList drops anything malformed, so a stray blank line can
-          // never become an entry that matches every message.
-          const { domains, invalid } = parseDomainList($('.cond-domains', c).value);
-          condition.domains = domains;
-          rejected.push(...invalid);
-        } else if (operator !== NAME_SHOWS_OTHER_ADDRESS) {
-          condition.value = $('.cond-value', c).value;
-        }
-        return condition;
-      }),
-      actions,
-    };
-  });
+  const rules = [...rulesEl.querySelectorAll('.rule')].map((node) => collectRule(node, rejected));
 
   const { domains: allowlist } = parseDomainList($('#allowlist').value);
   const advanced = sanitizeAdvanced(collectAdvanced());
@@ -1249,6 +1678,16 @@ function unchosenActions() {
   );
 }
 
+/**
+ * Tell the user about a text condition that can't match: a blank value, or a
+ * regex that doesn't compile. The condition is saved as typed, like a tag
+ * condition without a tag, and the matcher never matches it.
+ */
+function noteUnusableValue(condition, rejected) {
+  if (!unusableValue(condition)) return;
+  rejected.push(condition.value === '' ? t('reject_blankValue') : t('reject_badRegex', condition.value));
+}
+
 async function save() {
   // Refuse rather than correct: dropping the row could leave a rule with no
   // action, and guessing one is exactly the mistake this check exists to stop.
@@ -1256,7 +1695,7 @@ async function save() {
   if (unchosen.length > 0) {
     const names = formatList([...new Set(unchosen)].map((n) => t('common_quoted', n)), 'unit');
     for (const node of rulesEl.querySelectorAll('.rule')) {
-      if (node.querySelector('.action.unchosen')) setCollapsed(node, false);
+      if (node.querySelector('.action.unchosen')) revealRuleCard(node);
     }
     rulesEl.querySelector('.action.unchosen .action-type')?.focus();
     flash(t('status_notSavedNoAction', names), true);
@@ -1269,10 +1708,27 @@ async function save() {
     (node) => $('.rule-schedule-on', node).checked && !parseCron($('.rule-cron', node).value).ok,
   );
   if (badSchedule) {
-    setCollapsed(badSchedule, false);
+    revealRuleCard(badSchedule);
     $('.rule-cron', badSchedule).focus();
     const name = $('.rule-name', badSchedule).value.trim() || t('common_untitledRule');
     flash(t('status_notSavedBadSchedule', name), true);
+    return;
+  }
+
+  // Refuse a blank or invalid custom header name so the typed text is not lost.
+  const badCustomHeader = [...rulesEl.querySelectorAll('.rule')].find((node) =>
+    [...node.querySelectorAll('.condition')].some(
+      (c) => $('.cond-field', c).value === CUSTOM_HEADER_OPTION && !normalizeHeaderName($('.cond-custom-header', c).value),
+    ),
+  );
+  if (badCustomHeader) {
+    revealRuleCard(badCustomHeader);
+    const badInput = [...badCustomHeader.querySelectorAll('.condition')]
+      .find((c) => $('.cond-field', c).value === CUSTOM_HEADER_OPTION && !normalizeHeaderName($('.cond-custom-header', c).value))
+      ?.querySelector('.cond-custom-header');
+    badInput?.focus();
+    const name = $('.rule-name', badCustomHeader).value.trim() || t('common_untitledRule');
+    flash(t('status_notSavedCustomHeader', name), true);
     return;
   }
 
@@ -1282,7 +1738,7 @@ async function save() {
     (node) => $('.rule-enabled', node).checked && $('.rule-folders', node).selectedOptions.length === 0,
   );
   if (noFolders) {
-    setCollapsed(noFolders, false);
+    revealRuleCard(noFolders);
     $('.folder-filter', noFolders).focus();
     const name = $('.rule-name', noFolders).value.trim() || t('common_untitledRule');
     flash(t('status_notSavedNoFolder', name), true);
@@ -1300,12 +1756,15 @@ async function save() {
   // Re-render so the user sees exactly what was stored, dropped lines included.
   rulesEl.innerHTML = '';
   for (const rule of collected.rules) renderRule(rule, true);
+  applyRuleFilter();
   $('#allowlist').value = collected.allowlist.join('\n');
   fillAdvanced(collected.advanced);
 
   // Address-book conditions are kept even when they cannot run yet, but the
   // user must be told, since a condition that never matches looks like a bug.
-  const tagActions = collected.rules.flatMap((r) => r.actions.filter((a) => a.type === 'tag'));
+  const tagActions = collected.rules.flatMap((r) =>
+    r.actions.filter((a) => ACTIONS_BY_ID[a.type]?.needsTag),
+  );
   const bookConds = collected.rules.flatMap((r) => r.conditions.filter((c) => c.operator === IN_ADDRESS_BOOK));
   const knownBooks = new Set([ALL_ADDRESS_BOOKS, ...addressBooks.map((b) => b.id)]);
   const notes = [];
@@ -1381,7 +1840,8 @@ async function clearDiagnostics() {
 
 function exportRules() {
   const now = new Date();
-  const blob = new Blob([JSON.stringify(buildExport(collectConfig(), { exportedAt: now }), null, 2)], {
+  const payload = buildExport(collectConfig(), { exportedAt: now, folders });
+  const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json',
   });
   const url = URL.createObjectURL(blob);
@@ -1399,24 +1859,46 @@ function exportRules() {
  * Import is deliberately staged: rules are validated and rendered into the page,
  * but nothing is stored until the user presses Save. So a bad file can be
  * abandoned by reloading, and can never start deleting mail on its own.
+ *
+ * Accepts both Folder Filter Scheduler `.json` exports (with portable folder
+ * matching across computers) and Thunderbird's built-in `msgFilterRules.dat`.
  */
 async function importRules(file) {
-  let data;
+  let text;
   try {
-    data = JSON.parse(await file.text());
+    text = await file.text();
   } catch (e) {
     flash(t('status_importReadFailed', file.name, e.message), true);
     return;
   }
 
-  const { rules, duplicates, allowlist, intervalMinutes, advanced, problems } = sanitizeImport(data, {
-    knownFolderIds: folders.map((f) => f.id),
-    // Only checkable with access; otherwise ids are kept and checked on use.
-    knownAddressBookIds: bookAccess ? addressBooks.map((b) => b.id) : undefined,
-    // Compare against what is on the page, including unsaved edits, so
-    // re-importing the same file does not pile up duplicate rules.
-    existingRules: collectConfig().rules,
-  });
+  const fromThunderbird = isThunderbirdFilterFile(text);
+  let result;
+  if (fromThunderbird) {
+    result = importThunderbirdFilters(text, {
+      knownFolders: folders,
+      existingRules: collectConfig().rules,
+    });
+  } else {
+    let data;
+    try {
+      data = JSON.parse(text);
+    } catch (e) {
+      flash(t('status_importReadFailed', file.name, e.message), true);
+      return;
+    }
+    result = sanitizeImport(data, {
+      knownFolderIds: folders.map((f) => f.id),
+      knownFolders: folders,
+      // Only checkable with access; otherwise ids are kept and checked on use.
+      knownAddressBookIds: bookAccess ? addressBooks.map((b) => b.id) : undefined,
+      // Compare against what is on the page, including unsaved edits, so
+      // re-importing the same file does not pile up duplicate rules.
+      existingRules: collectConfig().rules,
+    });
+  }
+
+  const { rules, duplicates, allowlist, intervalMinutes, advanced, remappedFolders = 0, problems } = result;
 
   const dupeNote = duplicates.length
     ? t('status_importDuplicates', formatList(duplicates.map((d) => t('status_importDuplicate', d.name, d.hash, d.matches)), 'unit'))
@@ -1431,23 +1913,55 @@ async function importRules(file) {
     return;
   }
 
+  if ($('#rule-filter')?.value) {
+    $('#rule-filter').value = '';
+  }
+  // The file can carry settings too. Only a setting that differs from the page
+  // is replaced, and the status names each one: before, the import replaced
+  // the interval, the Advanced settings, and the protected domains unseen.
+  const page = collectConfig();
   for (const rule of rules) renderRule(rule);
-  if (allowlist?.length) $('#allowlist').value = allowlist.join('\n');
-  if (intervalMinutes) $('#interval').value = intervalMinutes;
-  if (advanced) fillAdvanced(advanced);
+  applyRuleFilter();
+  const newInterval = !!intervalMinutes && intervalMinutes !== page.intervalMinutes;
+  const newAdvanced = !!advanced && Object.keys(advanced).some((key) => advanced[key] !== page.advanced[key]);
+  const newAllowlist = allowlist?.length > 0 && allowlist.join('\n') !== page.allowlist.join('\n');
+  if (newInterval) $('#interval').value = intervalMinutes;
+  if (newAdvanced) fillAdvanced(advanced);
+  if (newAllowlist) $('#allowlist').value = allowlist.join('\n');
+  const replaced = [
+    newInterval && t('import_settingInterval'),
+    newAdvanced && t('import_settingAdvanced'),
+    newAllowlist && t('import_settingAllowlist'),
+  ].filter(Boolean);
+  const settingsNote = replaced.length > 0 ? t('status_importSettings', formatList(replaced, 'conjunction')) : '';
 
+  const remapped = remappedFolders > 0 ? plural('status_importRemapped', remappedFolders, remappedFolders) : '';
+  const tbHint = fromThunderbird ? t('status_importTbPickFolders') : '';
   const skipped = problems.length > 0 ? t('status_importSkipped', problems.join('; ')) : '';
   flash(
-    [plural('status_imported', rules.length, rules.length), skipped, dupeNote].filter(Boolean).join(' '),
-    problems.length > 0,
+    [plural('status_imported', rules.length, rules.length), tbHint, remapped, settingsNote, skipped, dupeNote]
+      .filter(Boolean)
+      .join(' '),
+    problems.length > 0 || replaced.length > 0,
   );
 }
 
 async function runNow() {
+  // The run uses the stored rules. As for Run on one rule, refuse while a card
+  // differs from them: a rule just switched from Delete to Tag would delete.
+  const edited = [...rulesEl.querySelectorAll('.rule')].find(
+    (node) => node.dataset.unsaved === 'true' && !isBlankStarterCard(node),
+  );
+  if (edited) {
+    revealRuleCard(edited);
+    flash(t('status_saveBeforeRun', $('.rule-name', edited).value.trim() || t('common_untitledRule')), true);
+    return;
+  }
   flash(t('status_running'));
   try {
     const res = await messenger.runtime.sendMessage({ command: 'runNow' });
     const affected = res?.affected ?? 0;
+    await reloadRunState();
     flash(plural('status_runDone', affected, affected));
   } catch (e) {
     flash(t('status_runFailed', e.message), true);
@@ -1472,17 +1986,51 @@ async function runRuleNow(node) {
       ruleId: $('.rule-id', node).value,
     });
     const affected = res?.affected ?? 0;
+    await reloadRunState();
     flash(plural('status_ruleRunDone', affected, name, affected));
   } catch (e) {
     flash(t('status_runFailed', e.message), true);
   }
 }
 
+/** Track drafts already rendered so open-page delivery and init() never duplicate one. */
+const seenDraftIds = new Set();
+
+function isBlankStarterCard(node) {
+  if (!node || node.dataset.unsaved !== 'true') return false;
+  if ($('.rule-folders', node).selectedOptions.length > 0) return false;
+  const actions = [...node.querySelectorAll('.action')];
+  if (actions.length !== 1 || $('.action-type', actions[0]).value !== '') return false;
+  const conds = [...node.querySelectorAll('.condition')];
+  if (conds.length !== 1) return false;
+  return $('.cond-value', conds[0]).value === '' && $('.cond-domains', conds[0]).value === '';
+}
+
+function applyDraftRule(draftId, rule) {
+  if (!rule || (draftId && seenDraftIds.has(draftId))) return;
+  if (draftId) seenDraftIds.add(draftId);
+  if ($('#rule-filter')?.value) {
+    $('#rule-filter').value = '';
+    applyRuleFilter();
+  }
+  const existingCards = [...rulesEl.querySelectorAll('.rule')];
+  if (existingCards.length === 1 && isBlankStarterCard(existingCards[0])) {
+    existingCards[0].remove();
+  }
+  const card = renderRule(rule, false);
+  setCollapsed(card, false);
+  card.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  $('.action-type', card)?.focus();
+  flash(t('status_draftCreated'));
+}
+
 async function init() {
   await loadFolders();
   await loadAddressBooks();
   await loadTags();
-  const { config } = await messenger.storage.local.get({ config: null });
+  const stored = await messenger.storage.local.get({ config: null, runState: {} });
+  const { config } = stored;
+  runState = stored?.runState && typeof stored.runState === 'object' ? stored.runState : {};
   // Before the rules, because an authentication row reads the own check
   // setting and the DNS server access.
   await fillAdvanced(sanitizeAdvanced(config?.advanced).settings);
@@ -1499,6 +2047,30 @@ async function init() {
   for (const r of rules) renderRule(r, Boolean(config?.rules?.length));
   if (firstVisit && rules.length > 3) setAllCollapsed(true);
 
+  const pending = await messenger.runtime.sendMessage({ command: 'takeDraftRule' }).catch(() => null);
+  if (pending?.draft?.rule) applyDraftRule(pending.draft.id, pending.draft.rule);
+
+  messenger.runtime.onMessage?.addListener((msg) => {
+    if (msg?.command === 'draftRule' && msg.rule) {
+      applyDraftRule(msg.draftId, msg.rule);
+      return Promise.resolve({ handled: true });
+    }
+    return undefined;
+  });
+
+  // Update per-rule status lines live whenever a scheduled or new-mail run finishes,
+  // and keep relative timestamps ("just now", "8 min ago") fresh while the tab stays open.
+  messenger.storage?.onChanged?.addListener((changes, area) => {
+    if (area !== 'local' || !changes.runState) return;
+    const next = changes.runState.newValue;
+    runState = next && typeof next === 'object' ? next : {};
+    refreshRuleStatuses();
+  });
+  setInterval(refreshRuleStatuses, 60_000);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshRuleStatuses();
+  });
+
   $('#allowlist').value = (config?.allowlist ?? DEFAULT_ALLOWLIST).join('\n');
   $('#reset-allowlist').addEventListener('click', () => {
     $('#allowlist').value = [...DEFAULT_ALLOWLIST].join('\n');
@@ -1510,7 +2082,14 @@ async function init() {
     flash(t('status_advancedRestored'));
   });
 
-  $('#add-rule').addEventListener('click', () => renderRule({}));
+  $('#add-rule').addEventListener('click', () => {
+    if ($('#rule-filter').value) {
+      $('#rule-filter').value = '';
+      applyRuleFilter();
+    }
+    renderRule({});
+  });
+  $('#rule-filter').addEventListener('input', applyRuleFilter);
   $('#toggle-all').addEventListener('click', () =>
     setAllCollapsed(!allCollapsed),
   );

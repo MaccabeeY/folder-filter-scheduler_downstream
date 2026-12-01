@@ -104,8 +104,83 @@ button.add { margin-top: 14px; }
   margin-top: 14px;
   background: var(--card);
 }
-.rule-head { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; }
-.rule-name { flex: 1; font-weight: 600; }
+.rule-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 6px; }
+.rule-name { flex: 1 1 180px; font-weight: 600; }
+.rule-order-btns { display: inline-flex; gap: 3px; }
+.rule-icon-btn { width: 28px; padding: 5px 0; text-align: center; line-height: 1.1; }
+button:disabled { opacity: 0.4; cursor: default; }
+
+.rule-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  margin: 0 0 6px 34px;
+  font-size: 12px;
+  color: inherit;
+}
+.rule-meta-text { opacity: 0.65; }
+.rule-meta-warn {
+  color: var(--danger);
+  font-weight: 500;
+}
+.rule-meta-grant { padding: 2px 8px; font-size: 12px; }
+
+.rule-filter { flex: 1 1 180px; max-width: 280px; min-width: 140px; }
+.rule-filter-count { font-size: 12px; opacity: 0.7; white-space: nowrap; }
+.rule.filtered-out { display: none; }
+
+.stop-row { margin-top: 10px; align-items: center; }
+.stop-row .toggle { white-space: normal; }
+
+/* Dry-run preview panel. */
+.test-results {
+  margin: 8px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: Canvas;
+  font-size: 13px;
+}
+.test-results-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.test-results-summary { flex: 1; font-weight: 600; color: var(--accent-text); }
+.test-results.has-error .test-results-summary { color: var(--danger); }
+.test-results-close { padding: 2px 8px; font-size: 14px; line-height: 1.2; }
+.test-results-note { margin: 4px 0 0; font-size: 12px; opacity: 0.75; }
+.test-results-note.warn { color: var(--danger); opacity: 1; }
+.test-results-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  max-height: 240px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.test-results-list:empty { display: none; }
+.test-results-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  padding: 6px 2px;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 10%, transparent);
+}
+.test-results-item:last-child { border-bottom: 0; }
+.test-sample-subject { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.test-sample-date { font-size: 11.5px; opacity: 0.65; white-space: nowrap; }
+.test-sample-meta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 12px;
+  opacity: 0.72;
+}
+.test-sample-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.test-sample-folder { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11px; opacity: 0.85; }
 
 .row { display: flex; align-items: flex-start; gap: 10px; margin: 8px 0; }
 .lbl { width: 64px; padding-top: 5px; opacity: 0.7; flex: none; }
@@ -149,7 +224,9 @@ input, select {
 
 .conditions { display: flex; flex-direction: column; gap: 6px; margin: 6px 0; }
 .condition { display: flex; align-items: center; gap: 6px; }
-.condition .cond-value { flex: 1; }
+/* The floor makes the value box wrap to the next line. Without it, a row with
+   many controls squeezed the box to a sliver that hid the text in it. */
+.condition .cond-value { flex: 1 1 8em; min-width: 8em; }
 /* The greyed operator labels carry notes such as "(header fields only)", which
    widen a select to its longest label. The cap keeps the delete button on the
    row; the open list still shows each label in full. */
@@ -245,9 +322,16 @@ button { white-space: nowrap; flex: none; }
   margin-top: 18px;
 }
 
-/* Age condition: a small day count with its unit, in place of the value box. */
-.cond-days { width: 72px; }
+/* Age and size conditions: a small count with its unit, in place of the value box. */
+.cond-days, .cond-size { width: 72px; }
 .cond-days-unit { opacity: 0.7; }
+/* A folder id that this profile doesn't have, see fillFolderSelect. */
+option.missing-folder { color: var(--danger); }
+
+/* A custom header row has one control more, so its two menus give up room. */
+.condition:has(.cond-custom-header:not(.hidden)) .cond-field,
+.condition:has(.cond-custom-header:not(.hidden)) .cond-op { max-width: 11em; }
+.cond-custom-header { width: 13em; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
 
 /* Address-book condition: the book picker takes the value box's place. */
 .cond-book { flex: 1; min-width: 0; }
@@ -283,3 +367,4 @@ button { white-space: nowrap; flex: none; }
 .condition:has(.cond-state-hint:not(.hidden)) ~ .condition .cond-state-hint { display: none; }
 .condition:has(.cond-priority-hint:not(.hidden)) ~ .condition .cond-priority-hint { display: none; }
 .condition:has(.cond-auth-hint:not(.hidden)) ~ .condition .cond-auth-hint { display: none; }
+.condition:has(.cond-custom-header-hint:not(.hidden)) ~ .condition .cond-custom-header-hint { display: none; }
