@@ -36,7 +36,7 @@ test('runnableRules keeps saved rules that are turned on', () => {
 test('the menu has one parent with four entries, then one entry per rule', () => {
   const items = menuItems(rules);
   assert.deepEqual(items.map((i) => i.title), [
-    'Folder Filter Scheduler',
+    'Folder Filter Scheduler for TB128 Main',
     'Add spam domains',
     'Create rule from this message…',
     'Run all rules now',
@@ -84,12 +84,12 @@ test('menuTitle doubles an ampersand and cuts a long name', () => {
 
 test('the short name replaces only the top menu title', () => {
   assert.equal(displayName(true), 'FFS');
-  assert.equal(displayName(false), 'Folder Filter Scheduler');
-  assert.equal(displayName('yes'), 'Folder Filter Scheduler');
+  assert.equal(displayName(false), 'Folder Filter Scheduler for TB128 Main');
+  assert.equal(displayName('yes'), 'Folder Filter Scheduler for TB128 Main');
   const rules = [{ id: 'a1', name: 'Banks' }];
   const full = menuItems(rules);
   const short = menuItems(rules, undefined, displayName(true));
-  assert.equal(full[0].title, 'Folder Filter Scheduler');
+  assert.equal(full[0].title, 'Folder Filter Scheduler for TB128 Main');
   assert.equal(short[0].title, 'FFS');
   assert.deepEqual(short.slice(1), full.slice(1));
   assert.deepEqual(short[0].contexts, ['message_list']);

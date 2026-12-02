@@ -1,0 +1,22 @@
+#!/bin/bash
+
+echo "Running pre-commit checks..."
+
+# Get a list of all staged files that are named "manifest.json"
+STAGED_MANIFESTS=$(git diff --cached --name-only --diff-filter=ACM | grep -E '^(.*/)?manifest\.json$')
+
+# Check if the string is NOT empty (-n) and wrap the variable in double quotes
+if [ -n "$STAGED_MANIFESTS" ]; then
+    while IFS= read -r FILE; do
+        # Use perl in slurp mode (-0777) to match across multiple lines/line breaks
+        # Looks for "strict_min_version", any characters/newlines that aren't a comma or }, 128, and finishes at a comma or }
+        if git show ":$FILE" | perl -0777 -ne 'exit 0 if /"strict_min_version"[^,}]*128[^,}]*[,}]/s; exit 1'; then
+            echo "COMMIT BLOCKED: '$FILE' contains the forbidden version '128' in 'strict_min_version'!"
+            exit 1
+        fi
+    done <<< "$STAGED_MANIFESTS"
+fi
+
+# Allow the commit if the pattern is not found
+echo "Pre-commit checks complete..."
+exit 0

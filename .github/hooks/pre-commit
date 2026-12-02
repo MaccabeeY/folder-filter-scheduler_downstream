@@ -1,0 +1,24 @@
+#!/bin/bash
+
+FORBIDDEN_VERSION="128"
+
+echo "Running pre-commit checks..."
+
+# Find all manifest.json files tracked in the repository, regardless of staging status
+MANIFESTS=$(git ls-files | grep -E '^(.*/)?manifest\.json$')
+
+# Check if the string is NOT empty (-n) and wrap the variable in double quotes
+if [ -n "$MANIFESTS" ]; then
+    while IFS= read -r FILE; do
+        # Use perl in slurp mode (-0777) to match across multiple lines/line breaks
+        # Looks for "strict_min_version", any characters/newlines that aren't a comma or }, $FORBIDDEN_VERSION, and finishes at a comma or }
+        if VER="$FORBIDDEN_VERSION" perl -0777 -ne 'exit 0 if /"strict_min_version"[^,}]*\Q$ENV{VER}\E[^,}]*[,}]/s; exit 1' "$FILE"; then
+            echo "COMMIT BLOCKED: '$FILE' contains the forbidden version '$FORBIDDEN_VERSION' in 'strict_min_version'!"
+            exit 1
+        fi
+    done <<< "$MANIFESTS"
+fi
+
+# Allow the commit if the pattern is not found
+echo "Pre-commit checks complete..."
+exit 0
