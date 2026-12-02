@@ -118,7 +118,7 @@ test('the keys built at run time exist in English', () => {
 });
 
 test('without the i18n API, t reads the English file and fills in the values', () => {
-  assert.equal(t('extensionName'), 'Folder Filter Scheduler');
+  assert.equal(t('extensionName'), 'Folder Filter Scheduler for TB128 Main');
   assert.equal(t('status_runningRule', 'Banks'), 'Running “Banks”…');
   assert.equal(t('cron_errorOutOfRange', 'Minute', 0, 59, 60), 'Minute must be from 0 to 59, got 60');
   assert.equal(t('no_such_key'), 'no_such_key');
