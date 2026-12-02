@@ -837,8 +837,7 @@ async function runRule(
       matchedHeaders.set(header.id, header);
     };
     try {
-      // We are processing headers ourselves via a callback to maintain clear debugger traces
-      await messagesInFolder(folderId, queryOpts, async (header) => {
+      await messagesInFolder(folderId, queryOpts, async (header) => { // We are processing headers ourselves via a callback to maintain clear debugger traces
         if (stoppedMessages?.has(header.id)) return; // 'return' replaces 'continue' inside a callback scope
         if (resumedIds.has(header.id)) return; // 'return' replaces 'continue' inside a callback scope
         scanned += 1;
@@ -877,7 +876,6 @@ async function runRule(
       for (const id of matchedIds) evaluatedIds.delete(id);
       scanFailed = true;
       continue;
-
     }
     // Protect matched messages BEFORE running actions so an action error
     // cannot allow a later rule in the same run to act on them.
@@ -1351,8 +1349,7 @@ async function addressesFromSelection(selectedMessages) {
   let unreadable = 0;
   const headerReads = await newHeaderReads();
 
-  // Forward the harvest logic block down into the paginator
-  await eachMessage(selectedMessages, async (header) => {
+  await eachMessage(selectedMessages, async (header) => { // Forward the harvest logic block down into the paginator
     scanned += 1;
     try {
       const headers = await headerReads.read(header.id, header.folder?.accountId);
@@ -1465,6 +1462,7 @@ async function handleCreateRule(info) {
   await eachMessage(info.selectedMessages, (message) => {
     if (!first) first = message;
   });
+
   if (!first) return;
 
   // Peek at full headers with a short timeout to grab List-Id when available;
@@ -1661,7 +1659,6 @@ async function testRuleDryRun(rule) {
           if (decided !== null) {
             if (decided) recordMatch(header);
             return; // 'return' replaces 'continue' inside a callback scope
-
           }
           message.body = await readBody(bodyReads, header.id);
           if (message.body === null) return; // 'return' replaces 'continue' inside a callback scope
