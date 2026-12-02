@@ -80,10 +80,10 @@
     "message": "Diagnose"
   },
   "diag_hint": {
-    "message": "Wenn etwas nicht wie erwartet funktioniert, senden Sie diesen Bericht mit Ihrer Nachricht. Er enthält Ihre Thunderbird-Version, den Aufbau jeder Regel und was die letzten Durchläufe getan haben. Adressen, Domains, Muster und Ordnernamen fehlen, außer Sie setzen das Häkchen unten. Was Sie hier sehen, ist genau das, was geteilt wird."
+    "message": "Wenn etwas nicht wie erwartet funktioniert, senden Sie diesen Bericht mit Ihrer Nachricht. Er enthält Ihre Thunderbird-Version, den Aufbau jeder Regel und was die letzten Durchläufe getan haben. Adressen, Domains, Muster, Ordnernamen und Regelnamen fehlen, außer Sie setzen das Häkchen unten. Was Sie hier sehen, ist genau das, was geteilt wird."
   },
   "diag_includeValues": {
-    "message": "Regelwerte einschließen (Adressen, Domains, Muster, Ordner)"
+    "message": "Regelwerte einschließen (Adressen, Domains, Muster, Ordner, Regelnamen)"
   },
   "diag_copy": {
     "message": "Bericht kopieren"
@@ -1191,5 +1191,323 @@
   },
   "confirm_readFailed": {
     "message": "Auswahl konnte nicht gelesen werden: $1"
+  },
+  "menu_createRule": {
+    "message": "Regel aus dieser Nachricht erstellen…"
+  },
+  "options_importTitle": {
+    "message": "Sicherungen von Ordnerfilter-Planer (.json) oder Thunderbird-Dateien (msgFilterRules.dat) importieren"
+  },
+  "field_to_cc": {
+    "message": "An oder CC"
+  },
+  "field_custom_header": {
+    "message": "Benutzerdefinierte Kopfzeile…"
+  },
+  "field_size": {
+    "message": "Größe"
+  },
+  "op_largerThan": {
+    "message": "größer als"
+  },
+  "op_smallerThan": {
+    "message": "kleiner als"
+  },
+  "op_sizeOnly": {
+    "message": "$1 (nur Größenfeld)"
+  },
+  "op_sizeOnlyReason": {
+    "message": "Funktioniert nur mit dem Größenfeld."
+  },
+  "cond_customHeaderPlaceholder": {
+    "message": "z. B. List-Unsubscribe"
+  },
+  "cond_customHeaderLabel": {
+    "message": "Name der Kopfzeile"
+  },
+  "cond_customHeaderHint": {
+    "message": "Geben Sie einen beliebigen E-Mail-Kopfzeilennamen ein, z. B. <code>List-Unsubscribe</code>, <code>X-Spam-Status</code> oder <code>Return-Path</code>. Zum Lesen lädt das Add-on die Kopfzeilen jeder Nachricht herunter, sodass diese Prüfung langsamer ist als eingebaute Felder."
+  },
+  "cond_sizeUnitLabel": {
+    "message": "Größeneinheit"
+  },
+  "action_removeTag": {
+    "message": "Schlagwort entfernen…"
+  },
+  "action_removeTagHint": {
+    "message": "Entfernt eines Ihrer Thunderbird-Schlagwörter, ohne andere Schlagwörter der Nachricht zu verändern."
+  },
+  "action_clearTags": {
+    "message": "Alle Schlagwörter entfernen"
+  },
+  "action_clearTagsHint": {
+    "message": "Entfernt alle Schlagwörter von passenden Nachrichten, ohne sie zu verschieben."
+  },
+  "summary_size": {
+    "message": "$1 $2 $3 $4"
+  },
+  "summary_removeTagAction": {
+    "message": "Schlagwort $1 entfernen"
+  },
+  "reject_size": {
+    "message": "Größenbedingung benötigt eine positive Zahl (erhalten: \"$1\")"
+  },
+  "reject_sizeEmpty": {
+    "message": "Größenbedingung benötigt eine positive Zahl (leer)"
+  },
+  "reject_customHeader": {
+    "message": "Kopfzeilenname \"$1\" ist ungültig"
+  },
+  "reject_customHeaderEmpty": {
+    "message": "Benutzerdefinierte Kopfzeile hat keinen Namen"
+  },
+  "import_sizeValue": {
+    "message": "$1: Größe benötigt eine positive Zahl in KB oder MB"
+  },
+  "import_unknownActionFolder": {
+    "message": "$1: Zielordner für \"$2\" ist in diesem Profil nicht vorhanden, Regel übersprungen"
+  },
+  "import_tbNoFilters": {
+    "message": "Keine Thunderbird-Filter in dieser Datei gefunden"
+  },
+  "import_tbMatchAllUnsupported": {
+    "message": "$1: Filter vom Typ \"Alle Nachrichten\" werden nicht unterstützt, Regel übersprungen"
+  },
+  "import_tbBadCondition": {
+    "message": "$1: Filterbedingung konnte nicht gelesen werden, Regel übersprungen"
+  },
+  "import_tbMixedLogic": {
+    "message": "$1: Gemischte UND/ODER-Bedingungen wurden auf einen Modus vereinfacht, vor dem Speichern prüfen"
+  },
+  "import_tbUnsupportedCondition": {
+    "message": "$1: Nicht unterstützte Thunderbird-Bedingung \"$2\", verworfen"
+  },
+  "import_tbBookMappedAll": {
+    "message": "$1: Adressbuch wurde auf Alle Adressbücher abgebildet, vor dem Speichern prüfen"
+  },
+  "import_tbMissingFolder": {
+    "message": "$1: Zielordner \"$3\" für \"$2\" wurde nicht gefunden, Regel übersprungen"
+  },
+  "import_tbUnsupportedAction": {
+    "message": "$1: Nicht unterstützte Thunderbird-Aktion \"$2\", verworfen"
+  },
+  "status_notSavedCustomHeader": {
+    "message": "Nicht gespeichert: Geben Sie einen gültigen Kopfzeilennamen für „$1“ ein (Buchstaben, Ziffern und Bindestriche, z. B. List-Unsubscribe)."
+  },
+  "status_importRemapped_one": {
+    "message": "$1 Ordner aus einem anderen Profil neu verknüpft."
+  },
+  "status_importRemapped_other": {
+    "message": "$1 Ordner aus einem anderen Profil neu verknüpft."
+  },
+  "status_importTbPickFolders": {
+    "message": "Wählen Sie vor dem Speichern die Ordner aus, die jede Regel überwachen soll."
+  },
+  "status_draftCreated": {
+    "message": "Regelentwurf aus der ausgewählten Nachricht erstellt. Aktion wählen und Speichern drücken."
+  },
+  "options_filterRules": {
+    "message": "Regeln filtern…"
+  },
+  "options_filterNoMatches": {
+    "message": "Keine passende Regel"
+  },
+  "options_filterShowing": {
+    "message": "$1 von $2 Regeln angezeigt"
+  },
+  "rule_moveUp": {
+    "message": "Regel nach oben verschieben"
+  },
+  "rule_moveDown": {
+    "message": "Regel nach unten verschieben"
+  },
+  "rule_duplicate": {
+    "message": "Duplizieren"
+  },
+  "rule_duplicateTitle": {
+    "message": "Eine Kopie dieser Regel erstellen"
+  },
+  "rule_copyName": {
+    "message": "$1 (Kopie)"
+  },
+  "rule_test": {
+    "message": "Testen"
+  },
+  "rule_testTitle": {
+    "message": "Vorschau passender Nachrichten anzeigen, ohne E-Mails zu ändern"
+  },
+  "rule_stopProcessing": {
+    "message": "Nachfolgende Regeln für passende Nachrichten stoppen"
+  },
+  "summary_stopProcessing": {
+    "message": "weitere Regeln stoppen"
+  },
+  "meta_justNow": {
+    "message": "gerade eben"
+  },
+  "meta_minutesAgo_one": {
+    "message": "vor $1 Min."
+  },
+  "meta_minutesAgo_other": {
+    "message": "vor $1 Min."
+  },
+  "meta_hoursAgo_one": {
+    "message": "vor $1 Std."
+  },
+  "meta_hoursAgo_other": {
+    "message": "vor $1 Std."
+  },
+  "meta_daysAgo_one": {
+    "message": "vor $1 Tag"
+  },
+  "meta_daysAgo_other": {
+    "message": "vor $1 Tagen"
+  },
+  "meta_lastRan": {
+    "message": "Zuletzt ausgeführt $1"
+  },
+  "meta_neverRan": {
+    "message": "Noch nie ausgeführt"
+  },
+  "meta_matched_one": {
+    "message": "$1 Treffer"
+  },
+  "meta_matched_other": {
+    "message": "$1 Treffer"
+  },
+  "meta_actioned_one": {
+    "message": "$1 bearbeitet"
+  },
+  "meta_actioned_other": {
+    "message": "$1 bearbeitet"
+  },
+  "meta_warnErrors": {
+    "message": "Letzter Lauf mit Fehlern"
+  },
+  "meta_warnBookAccess": {
+    "message": "Adressbuch-Bedingungen treffen erst zu, wenn du den Adressbuch-Zugriff erlaubst"
+  },
+  "meta_warnDnsAccess": {
+    "message": "DKIM- und DMARC-Bedingungen treffen erst zu, wenn du den Zugriff auf den DNS-Server erlaubst"
+  },
+  "test_close": {
+    "message": "Vorschau schließen"
+  },
+  "test_running": {
+    "message": "Teste… (keine Nachricht wird geändert)"
+  },
+  "test_summary_one": {
+    "message": "Testlauf: $1 von $2 Nachrichten würden passen (nichts geändert)"
+  },
+  "test_summary_other": {
+    "message": "Testlauf: $1 von $2 Nachrichten würden passen (nichts geändert)"
+  },
+  "test_truncated": {
+    "message": "Zeige die ersten $1 Treffer."
+  },
+  "test_skippedHeaders_one": {
+    "message": "$1 Nachricht übersprungen (Kopfzeilen ungelesen)."
+  },
+  "test_skippedHeaders_other": {
+    "message": "$1 Nachrichten übersprungen (Kopfzeilen ungelesen)."
+  },
+  "test_skippedBodies_one": {
+    "message": "$1 Nachricht übersprungen (Nachrichtentext ungelesen)."
+  },
+  "test_skippedBodies_other": {
+    "message": "$1 Nachrichten übersprungen (Nachrichtentext ungelesen)."
+  },
+  "test_authPending_one": {
+    "message": "$1 Nachricht wartet auf Authentifizierungsprüfung."
+  },
+  "test_authPending_other": {
+    "message": "$1 Nachrichten warten auf Authentifizierungsprüfung."
+  },
+  "test_scanErrors": {
+    "message": "Einige Ordner konnten nicht durchsucht werden."
+  },
+  "test_noMatches": {
+    "message": "Keine passende Nachricht. Nichts würde verschoben, markiert oder gelöscht."
+  },
+  "test_noSubject": {
+    "message": "(kein Betreff)"
+  },
+  "test_failed": {
+    "message": "Test fehlgeschlagen: $1"
+  },
+  "status_testNoFolder": {
+    "message": "Wählen Sie vor dem Testen mindestens einen Ordner für „$1“."
+  },
+  "status_orderChanged": {
+    "message": "Reihenfolge geändert. Drücken Sie Speichern, um sie zu übernehmen."
+  },
+  "status_ruleDuplicated": {
+    "message": "Als „$1“ dupliziert. Prüfen und Speichern drücken."
+  },
+  "rule_stopProcessingTitle": {
+    "message": "Nachfolgende Regeln lassen eine Nachricht unberührt, solange sie dieser Regel entspricht, auch wenn eine spätere Regel einzeln oder nach eigenem Zeitplan läuft"
+  },
+  "test_unknownError": {
+    "message": "Testlauf fehlgeschlagen"
+  },
+  "import_tbSkippedWidened": {
+    "message": "$1: übersprungen, weil das Weglassen einer nicht unterstützten Bedingung in einem UND-Filter mehr Nachrichten treffen würde als beabsichtigt"
+  },
+  "import_skippedWidened": {
+    "message": "$1: übersprungen, weil das Weglassen einer Bedingung in einer Regel, die alle Bedingungen erfordert, mehr Nachrichten treffen würde als beabsichtigt"
+  },
+  "import_skippedDroppedAction": {
+    "message": "$1: übersprungen, weil eine Aktion nicht importiert werden konnte und die Regel ohne sie Nachrichten verschieben oder löschen würde"
+  },
+  "import_tbNotAutomatic": {
+    "message": "$1: Thunderbird führt diesen Filter nur manuell, nach dem Senden oder vor dem Archivieren aus, daher wird er deaktiviert importiert"
+  },
+  "reject_blankValue": {
+    "message": "Eine Bedingung hat keinen Wert und trifft daher nie zu"
+  },
+  "reject_badRegex": {
+    "message": "Der reguläre Ausdruck „$1“ ist ungültig und trifft daher nie zu"
+  },
+  "import_invalidRegex": {
+    "message": "$1: Der reguläre Ausdruck ist ungültig"
+  },
+  "folders_missing": {
+    "message": "Nicht gefundene Ordner"
+  },
+  "action_typeLabel": {
+    "message": "Aktion"
+  },
+  "action_folderLabel": {
+    "message": "Zielordner"
+  },
+  "action_remove": {
+    "message": "Diese Aktion entfernen"
+  },
+  "cond_fieldLabel": {
+    "message": "Feld"
+  },
+  "cond_operatorLabel": {
+    "message": "Operator"
+  },
+  "cond_bookLabel": {
+    "message": "Adressbuch"
+  },
+  "cond_remove": {
+    "message": "Diese Bedingung entfernen"
+  },
+  "cond_domainsLabel": {
+    "message": "Domains, eine pro Zeile"
+  },
+  "status_importSettings": {
+    "message": "Die Datei hat auch diese Einstellungen ersetzt: $1. Prüfen Sie sie vor dem Speichern."
+  },
+  "import_settingInterval": {
+    "message": "Ausführungsintervall"
+  },
+  "import_settingAdvanced": {
+    "message": "erweiterte Einstellungen"
+  },
+  "import_settingAllowlist": {
+    "message": "geschützte Domains"
   }
 }

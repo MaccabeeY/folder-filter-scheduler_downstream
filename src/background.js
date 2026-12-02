@@ -13,20 +13,51 @@ import {
   DOMAIN_IN_LIST,
 } from './matcher.js';
 import { ALL_ADDRESS_BOOKS, addressSetFromVCards } from './contacts.js';
-import { LOG_CAP, appendEntries, buildReport, makeEntry } from './diagnostics.js';
+import {
+  LOG_CAP,
+  appendEntries,
+  buildReport,
+  describeReads,
+  folderRef,
+  makeEntry,
+  revealText,
+  ruleRef,
+} from './diagnostics.js';
 import { actionsOf, runActions } from './actions.js';
-import { planScan, queryBoundsFor, stampScan } from './scan.js';
+import {
+  SCAN_KINDS,
+  SCAN_PROGRESS_KEY,
+  createScanProgress,
+  dryRunSampleOf,
+  planScan,
+  queryBoundsFor,
+  queryFilterFor,
+  recordRuleRun,
+  stampScan,
+} from './scan.js';
+import { ruleFingerprint } from './rules.js';
 import { ADVANCED_DEFAULTS, AUTH_DOH_SERVERS, alarmNeedsReset, dohOrigin, sanitizeAdvanced, trustedServerList, getSendNotifications } from './settings.js';
 import { createRunner } from './runner.js';
-import { createHeaderReads } from './headers.js';
+import { createHeaderReads, readHeadersOrSkip } from './headers.js';
 import { createBodyReads } from './body.js';
+import { COPY_CAP_PER_TARGET, COPY_HISTORY_KEY, createCopyHistory, loadStoredCopyHistory } from './copied.js';
 import { createAuthReads } from './auth/reads.js';
 import { AUTH_CACHE_KEY } from './auth/cache.js';
 import { OWN_BLOCKED, OWN_OFF, OWN_ON } from './auth/check.js';
 import { dohQuery } from './auth/doh.js';
 import { resolveRuleFolders } from './folders.js';
+import { GUARD_VERDICTS, createStopGuard } from './stop-guard.js';
 import { cronAlarmNeedsReset, missedRun, nextRun, scheduleOf } from './cron.js';
-import { MENU_HARVEST, MENU_RUN_ALL, SHORT_NAME, displayName, menuItems, ruleIdFromMenuItem } from './menu.js';
+import {
+  MENU_CREATE_RULE,
+  MENU_HARVEST,
+  MENU_RUN_ALL,
+  SHORT_NAME,
+  displayName,
+  draftRuleFromMessage,
+  menuItems,
+  ruleIdFromMenuItem,
+} from './menu.js';
 import {
   DEFAULT_ALLOWLIST,
   addressesFromHeaderValue,
@@ -71,6 +102,20 @@ const DEFAULT_INTERVAL_MINUTES = 10;
  */
 const HEADER_TIMEOUT_MS = 7_000;
 const HEADER_TIMEOUT_LIMIT = 2;
+/** Total wall-clock budget for header/body downloads in one run, matching RAW_BUDGET_MS. */
+const HEADER_BUDGET_MS = 20_000;
+const BODY_BUDGET_MS = 20_000;
+/**
+ * A run that takes this long gets a warning in the log. The read budgets end
+ * a run of header and body reads after about 20 seconds each, so a run past
+ * this mark spent its time elsewhere: folder queries, actions, or a login.
+ */
+const SLOW_RUN_MS = 30_000;
+/** Short timeout when peeking at a single right-clicked message for "Create rule…". */
+const DRAFT_HEADER_TIMEOUT_MS = 3_000;
+const PENDING_DRAFT_KEY = 'pendingDraftRule';
+/** Maximum matched messages returned in a Test Rule (dry-run) preview. */
+const DRY_RUN_SAMPLE_CAP = 25;
 
 /**
  * The SPF, DKIM, and DMARC check downloads whole messages. One download may
@@ -99,7 +144,9 @@ const HARVEST_RULE_NAME = 'Spam domains';
  * send a diagnostics report without opening the developer tools. Entries are
  * batched and written on a short debounce, and flushed at the end of every run.
  * Callers must never log addresses, domains, or subjects: the log ends up in
- * shared reports. Rule names, counts, ids, and timestamps are fine.
+ * shared reports. Counts, ids, and timestamps are fine. A rule name or a
+ * folder id goes through `ruleRef` or `folderRef`, so that a report without
+ * values hides it. See diagnostics.js.
  */
 const pendingLog = [];
 let flushTimer = null;
@@ -125,12 +172,14 @@ function flushLog() {
   return flushChain;
 }
 
+/** The console is local, so it shows names. It never shows the marks. */
+const forConsole = (args) => args.map((arg) => (typeof arg === 'string' ? revealText(arg, true) : arg));
 const log = (...args) => {
-  console.log('[FolderFilterScheduler]', ...args);
+  console.log('[FolderFilterScheduler]', ...forConsole(args));
   record('info', args);
 };
 const warn = (...args) => {
-  console.warn('[FolderFilterScheduler]', ...args);
+  console.warn('[FolderFilterScheduler]', ...forConsole(args));
   record('warn', args);
 };
 
@@ -141,7 +190,7 @@ const warn = (...args) => {
  * the entries a report is for. Runs that change mail or fail are never quiet.
  */
 const logUnless = (quiet, ...args) => {
-  if (quiet) console.log('[FolderFilterScheduler]', ...args);
+  if (quiet) console.log('[FolderFilterScheduler]', ...forConsole(args));
   else log(...args);
 };
 
@@ -209,6 +258,114 @@ async function saveRunState(runState) {
   await messenger.storage.local.set({ runState });
 }
 
+/** How many newly copied messages accumulate before checkpointing mid-run. */
+const COPY_CHECKPOINT_ADDS = 1000;
+
+/**
+ * Check whether a message with the same Message-ID already sits in the copy
+ * destination folder. Called only after a destination's local copy history has
+ * dropped entries past `COPY_CAP_PER_TARGET`.
+ */
+async function hasMessageInFolder(folderId, header) {
+  const headerMessageId = String(header?.headerMessageId ?? '').trim();
+  if (!headerMessageId || !folderId) return false;
+  try {
+    let page = await messenger.messages.query({ folderId, headerMessageId, autoPaginationTimeout: 0 });
+    while (page) {
+      if ((page.messages?.length ?? 0) > 0) {
+        if (page.id) messenger.messages.abortList?.(page.id).catch?.(() => {});
+        return true;
+      }
+      if (!page.id) break;
+      page = await messenger.messages.continueList(page.id);
+    }
+    return false;
+  } catch (e) {
+    warn(`copy destination lookup failed for folder ${folderRef(folderId)}`, e);
+    return false;
+  }
+}
+
+/**
+ * Load per-rule copy history from sharded `copyHistory:*` storage keys (plus
+ * any legacy single `copyHistory` key for seamless migration).
+ */
+async function loadCopyHistory(rules) {
+  // Without the history, a copy rule would copy every match again and then
+  // save a history that holds only this run. So the run skips the rules that
+  // copy, see runRule, and the stored history stays as it is.
+  let failed = false;
+  const all = await messenger.storage.local.get(null).catch((e) => {
+    warn('could not load copy history, rules that copy are skipped in this run', e);
+    failed = true;
+    return {};
+  });
+  const rulesById = new Map((rules ?? []).filter((r) => r?.id).map((r) => [r.id, r]));
+  const { stored, shardKeys, hasLegacy, overflowed, hadOverflowKey } = loadStoredCopyHistory(all);
+  const tracker = createCopyHistory({
+    stored,
+    overflowed,
+    rules,
+    onOverflow: (ruleId) => {
+      log(
+        `copy history for rule ${ruleRef(rulesById.get(ruleId) ?? { id: ruleId, name: ruleId })} reached ${COPY_CAP_PER_TARGET} messages; ` +
+          'older messages will be checked in the destination folder before copying',
+      );
+    },
+  });
+  return { tracker, shardKeys, needsMigration: hasLegacy, hadOverflow: hadOverflowKey, failed };
+}
+
+/** Save only the changed copy-history buckets (and migrate/prune stale keys). */
+async function persistCopyHistory(copyStore, { force = false } = {}) {
+  if (!copyStore?.tracker || copyStore.failed) return;
+  const { tracker } = copyStore;
+  if (!copyStore.needsMigration && !tracker.isDirty()) return;
+  if (!force && !copyStore.needsMigration && tracker.pendingAdds < COPY_CHECKPOINT_ADDS) return;
+  const version = tracker.version;
+  const { toSet, toRemove, liveKeys, hasOverflow } = tracker.shardedPatch(copyStore.shardKeys, {
+    forceAll: copyStore.needsMigration,
+    hadOverflow: copyStore.hadOverflow,
+  });
+  try {
+    if (Object.keys(toSet).length > 0) await messenger.storage.local.set(toSet);
+    const removeKeys = [...toRemove, ...(copyStore.needsMigration ? [COPY_HISTORY_KEY] : [])];
+    if (removeKeys.length > 0) await messenger.storage.local.remove(removeKeys);
+    copyStore.shardKeys = liveKeys;
+    copyStore.needsMigration = false;
+    copyStore.hadOverflow = hasOverflow;
+    tracker.markSaved(version);
+  } catch (e) {
+    warn('could not save copy history', e);
+  }
+}
+
+/** Fallback in-memory progress when `storage.session` is unavailable. */
+let fallbackScanProgress = {};
+
+async function loadScanProgress(rules) {
+  const session = messenger.storage.session;
+  let stored = fallbackScanProgress;
+  if (session) {
+    const res = await session.get({ [SCAN_PROGRESS_KEY]: {} }).catch(() => ({}));
+    stored = res?.[SCAN_PROGRESS_KEY] ?? {};
+  }
+  return createScanProgress({ stored, rules });
+}
+
+async function persistScanProgress(scanProgress) {
+  if (!scanProgress?.isDirty()) return;
+  const snapshot = scanProgress.snapshot();
+  const session = messenger.storage.session;
+  if (session) {
+    await session
+      .set({ [SCAN_PROGRESS_KEY]: snapshot })
+      .catch((e) => warn('could not save scan progress', e));
+  } else {
+    fallbackScanProgress = snapshot;
+  }
+}
+
 /**
  * The advanced settings, cached for the new-mail listener.
  *
@@ -254,7 +411,7 @@ async function syncCronAlarms(rules, advanced) {
     messenger.alarms.create(name, { when: next.getTime() });
     logUnless(
       !advanced.logScheduleRuns,
-      `rule "${rule.name}": own schedule (${cron.expression}), next run ${next.toISOString()}`,
+      `rule ${ruleRef(rule)}: own schedule (${cron.expression}), next run ${next.toISOString()}`,
     );
   }
 }
@@ -290,7 +447,11 @@ const FULL_READ_ACCOUNTS_KEY = 'headerFullReadAccounts';
  * skips MIME parsing (TB 147+); `getFull` is the fallback for an account where
  * it never answers.
  */
-async function newHeaderReads() {
+async function newHeaderReads({
+  timeoutMs = HEADER_TIMEOUT_MS,
+  limit = HEADER_TIMEOUT_LIMIT,
+  budgetMs = HEADER_BUDGET_MS,
+} = {}) {
   const session = messenger.storage.session;
   const stored = await session?.get(FULL_READ_ACCOUNTS_KEY).catch(() => null);
   const known = new Set(stored?.[FULL_READ_ACCOUNTS_KEY] ?? []);
@@ -304,8 +465,9 @@ async function newHeaderReads() {
     },
     getHeaders: messenger.messages.getHeaders && ((id) => messenger.messages.getHeaders(id)),
     getFull: (id) => messenger.messages.getFull(id),
-    timeoutMs: HEADER_TIMEOUT_MS,
-    limit: HEADER_TIMEOUT_LIMIT,
+    timeoutMs,
+    limit,
+    budgetMs,
     // Saved at once: the run might be suspended before the usual delay.
     onTimeout: (message) => {
       warn(message);
@@ -315,8 +477,8 @@ async function newHeaderReads() {
 }
 
 /**
- * The body reads of one run, for the body condition. Same time limit as a
- * header read. See body.js.
+ * The body reads of one run, for the body condition. Same time limit and run
+ * budget as header reads. See body.js.
  */
 function newBodyReads() {
   return createBodyReads({
@@ -324,6 +486,7 @@ function newBodyReads() {
     toPlainText: (html) => messenger.messengerUtilities.convertToPlainText(html),
     timeoutMs: HEADER_TIMEOUT_MS,
     limit: HEADER_TIMEOUT_LIMIT,
+    budgetMs: BODY_BUDGET_MS,
     onTimeout: (message) => {
       warn(message);
       return flushLog();
@@ -388,14 +551,16 @@ async function newAuthReads(advanced) {
   });
 }
 
-/** Save the cache, set the next quick retry, and log what the run did. */
-async function finishAuthReads(authReads, quiet) {
+/** Save the cache, optionally set the next quick retry, and log what the run did. */
+async function finishAuthReads(authReads, quiet, { scheduleRetry = true } = {}) {
   const { cache, retryDelayMs } = authReads.finish();
   if (cache) {
     await messenger.storage.local.set({ [AUTH_CACHE_KEY]: cache })
       .catch((e) => warn('could not save the auth check cache', e));
   }
-  if (retryDelayMs !== null) messenger.alarms.create(AUTH_RETRY_ALARM, { when: Date.now() + retryDelayMs });
+  if (scheduleRetry && retryDelayMs !== null) {
+    messenger.alarms.create(AUTH_RETRY_ALARM, { when: Date.now() + retryDelayMs });
+  }
   const c = authReads.counts;
   logUnless(
     quiet && c.checked === 0 && c.unchecked === 0,
@@ -426,22 +591,23 @@ async function normalize(messageHeader, fetchFull, headerReads, authReads) {
     (fields[key] ??= []).push(String(value));
   };
 
-  // A message whose headers cannot be read is left out of the run. Matching it
-  // on the indexed fields alone is unsafe: "Reply-To does not contain X" is
-  // true for a missing header, and a rule that deletes would then act on mail
-  // it never read.
+  // A message whose headers cannot be read is left out of the run, whether the
+  // read timed out or threw an error. Matching it on the indexed fields alone
+  // is unsafe: "Reply-To does not contain X" is true for a missing header, and
+  // a rule that deletes would then act on mail it never read.
   let headersRead = false;
   if (fetchFull) {
-    try {
-      const headers = await headerReads.read(messageHeader.id, messageHeader.folder?.accountId);
-      if (!headers) return null;
-      for (const [name, values] of Object.entries(headers)) {
-        for (const v of values ?? []) push(name, v);
-      }
-      headersRead = true;
-    } catch (e) {
-      warn('header read failed', messageHeader.id, e);
+    const headers = await readHeadersOrSkip(
+      headerReads,
+      messageHeader.id,
+      messageHeader.folder?.accountId,
+      (e) => warn('header read failed', messageHeader.id, e),
+    );
+    if (!headers) return null;
+    for (const [name, values] of Object.entries(headers)) {
+      for (const v of values ?? []) push(name, v);
     }
+    headersRead = true;
   }
 
   // Cheap fields from the indexed header — the only source when fetchFull is
@@ -458,11 +624,12 @@ async function normalize(messageHeader, fetchFull, headerReads, authReads) {
   let authPending = false;
   if (authReads) ({ auth, pending: authPending } = await authReads.read(messageHeader));
 
-  // The indexed Date, state, and tags, for the conditions that are not about a
-  // header. Free, no fetch.
+  // The indexed Date, size, state, and tags, for the conditions that are not
+  // about a header. Free, no fetch.
   return {
     fields,
     date: messageHeader.date,
+    size: messageHeader.size,
     state: { read: messageHeader.read, star: messageHeader.flagged, junk: messageHeader.junk },
     tags: messageHeader.tags,
     // A priority condition needs to know the headers are really there.
@@ -477,25 +644,21 @@ async function normalize(messageHeader, fetchFull, headerReads, authReads) {
 async function eachMessage(list, callback) {
   let page = list;
   while (page) {
-    for (const m of page.messages ?? []) {
-      // Execute the processing block inline for each message
-      await callback(m);
-    }
+    for (const m of page.messages ?? []) { await callback(m); } // Execute the processing block inline for each message
     if (!page.id) break;
     page = await messenger.messages.continueList(page.id);
   }
 }
 
-/** Iterate a folder, optionally bounded by Date on either side. */
-async function messagesInFolder(folderId, bounds = {}, callback) {
-  const { fromDate, toDate } = bounds;
+/** Iterate a folder, optionally narrowed by Date and cheap MV3 indexed query filters. */
+async function messagesInFolder(folderId, { fromDate, toDate, read, flagged, tags } = {}, callback) {
   const query = { folderId, autoPaginationTimeout: 0 };
   if (fromDate instanceof Date) query.fromDate = fromDate;
   if (toDate instanceof Date) query.toDate = toDate;
-  
-  // Await the initial query page block and hand the execution stack over
-  const initialList = await messenger.messages.query(query);
-  await eachMessage(initialList, callback);
+  if (typeof read === 'boolean') query.read = read;
+  if (typeof flagged === 'boolean') query.flagged = flagged;
+  if (tags) query.tags = tags;
+  await eachMessage(await messenger.messages.query(query), callback);
 }
 
 /**
@@ -525,73 +688,269 @@ async function readBody(bodyReads, messageId) {
   } catch (e) {
     warn('body read failed', messageId, e);
     bodyReads.skipped += 1;
+    bodyReads.markFailed?.(messageId);
     return null;
   }
 }
 
+/**
+ * Whether a stopping rule matches a message that a later rule is about to act
+ * on. See stop-guard.js. Returns null when a read the rule needs did not
+ * arrive, or when its SPF, DKIM, and DMARC check still waits for a retry: the
+ * answer is then unknown, and the later rule leaves the message alone.
+ *
+ * The reads are the run's own, so a message that the stopping rule already
+ * read in this run costs nothing, and the read budgets cover these checks too.
+ */
+async function matchesStoppingRule(stopRule, header, { now, addressBooks, headerReads, authReads, bodyReads }) {
+  const message = await normalize(
+    header,
+    requiresFullMessage(stopRule),
+    headerReads,
+    requiresRaw(stopRule) ? authReads : null,
+  );
+  if (!message) return null;
+  const options = { now, addressBooks };
+  let matches = requiresBody(stopRule)
+    ? decideWithoutBody(message, stopRule, options)
+    : evaluateRule(message, stopRule, options);
+  if (matches === null) {
+    message.body = await readBody(bodyReads, header.id);
+    if (message.body === null) return null;
+    matches = evaluateRule(message, stopRule, options);
+  }
+  if (matches) return true;
+  return message.authPending ? null : false;
+}
+
+/**
+ * The part of a rule's time that went to header and body reads, for its log
+ * line. What remains of the total is the folder queries and the actions.
+ */
+function readTime(headerMs, bodyMs) {
+  const parts = [];
+  if (headerMs > 0) parts.push(`header reads ${Math.round(headerMs)} ms`);
+  if (bodyMs > 0) parts.push(`body reads ${Math.round(bodyMs)} ms`);
+  return parts.length ? ` (${parts.join(', ')})` : '';
+}
+
 /** Run one rule across all its source folders. Returns count of affected messages. */
 async function runRule(
-  rule, folderIds, runState, manual, addressBooks, settings, headerReads, authReads, bodyReads, quiet,
+  rule,
+  folderIds,
+  runState,
+  manual,
+  addressBooks,
+  settings,
+  headerReads,
+  authReads,
+  bodyReads,
+  copyStore,
+  scanProgress,
+  quiet,
+  stoppedMessages,
+  stopGuard,
 ) {
   if (rule.enabled === false) return 0;
+  if (copyStore?.failed && rule.id && actionsOf(rule).some((a) => a.type === 'copy')) {
+    // Skipped whole: running the other actions would, for a rule that copies
+    // and then moves, move the mail without the copy. The watermark holds.
+    warn(`rule ${ruleRef(rule)} skipped: its copy history could not be loaded`);
+    runState[rule.id] = recordRuleRun(runState[rule.id], { at: new Date(), error: true });
+    return 0;
+  }
   const fetchFull = requiresFullMessage(rule);
   const ruleAuthReads = requiresRaw(rule) ? authReads : null;
   const needsBody = requiresBody(rule);
+  const copyHistory = copyStore?.tracker ?? null;
+  // The earlier stopping rules that watch one of this rule's folders. Each
+  // message this rule matches is checked against them before any action.
+  const guards = stopGuard ? stopGuard.guardsAcross(rule, folderIds) : [];
+  const guardReads = guards.some((g) => requiresFullMessage(g) || requiresBody(g));
+  // The guards are part of the fingerprint: an id saved as evaluated was
+  // settled against them, so a changed guard makes the saved progress stale.
+  const fingerprint = rule.id
+    ? ruleFingerprint(rule) + guards.map((g) => `|stop:${ruleFingerprint(g)}`).join('')
+    : null;
+  // A guard that reads headers or bodies shares the read budget, so this rule
+  // can stop early too, and it then resumes like a rule that reads them itself.
+  const trackProgress = Boolean(rule.id && scanProgress && (fetchFull || needsBody || guardReads));
+  const resumed = trackProgress
+    ? scanProgress.progressFor(rule.id, fingerprint)
+    : { seenIds: new Set(), matchedIds: new Set(), kind: null };
+  const resumedIds = resumed.seenIds;
+  const resumedMatchedIds = resumed.matchedIds;
+  const evaluatedIds = new Set(resumedIds);
+  const matchedProgressIds = new Set(resumedMatchedIds);
   // Stamped before the scan so messages arriving mid-scan are not skipped next time.
   const startedAt = new Date();
-  const plan = planScan(runState[rule.id], { manual, now: startedAt, settings });
+  // A full scan that stopped at the read budget carries on as a full scan,
+  // also when a timer or new mail starts this run. A narrower scan would end
+  // clean, clear the progress, and leave the rest of the folder unread.
+  const resumeFull = resumed.kind === SCAN_KINDS.full;
+  const plan = planScan(runState[rule.id], { manual: manual || resumeFull, now: startedAt, settings });
   const { kind } = plan;
   const bounds = queryBoundsFor(rule, plan, startedAt);
+  const filter = queryFilterFor(rule);
+  const queryOpts = { ...bounds, ...filter };
   let affected = 0;
   let scanned = 0;
   let matched = 0;
+  let alreadyCopied = 0;
   let scanFailed = false;
   let authPending = 0;
   let bodiesRead = 0;
+  let guarded = 0;
+  let guardUndecided = 0;
   const skippedBefore = headerReads.skipped;
   const bodySkippedBefore = bodyReads.skipped;
+  // The reads are shared by the run, so the log line of this rule shows only
+  // the time this rule added.
+  const headerMsBefore = headerReads.spentMs;
+  const bodyMsBefore = bodyReads.spentMs;
+  const protectUnreadable = (id) => {
+    if (rule.stopProcessing === true && stoppedMessages) stoppedMessages.add(id);
+  };
 
-  for (const folderId of folderIds) {
+  for (const folderId of filter.impossible ? [] : folderIds) {
     const matchedIds = [];
+    const matchedHeaders = new Map();
+    const recordMatch = async (header) => {
+      const verdict = guards.length > 0
+        ? await stopGuard.check(rule, folderId, header)
+        : GUARD_VERDICTS.clear;
+      if (verdict === GUARD_VERDICTS.stopped) {
+        // Every rule after this one has the same guard, so they can skip the
+        // message without checking it again.
+        stoppedMessages?.add(header.id);
+        guarded += 1;
+        return;
+      }
+      if (verdict === GUARD_VERDICTS.unknown) {
+        // Not marked as stopped: each later rule checks for itself and holds
+        // its own watermark, so no rule passes over the message for good.
+        guardUndecided += 1;
+        evaluatedIds.delete(header.id);
+        return;
+      }
+      matchedIds.push(header.id);
+      matchedHeaders.set(header.id, header);
+    };
     try {
       // We are processing headers ourselves via a callback to maintain clear debugger traces
-      await messagesInFolder(folderId, bounds, async (header) => {
+      await messagesInFolder(folderId, queryOpts, async (header) => {
+        if (stoppedMessages?.has(header.id)) return; // 'return' replaces 'continue' inside a callback scope
+        if (resumedIds.has(header.id)) return; // 'return' replaces 'continue' inside a callback scope
         scanned += 1;
         const message = await normalize(header, fetchFull, headerReads, ruleAuthReads);
-        if (!message) return; // 'return' replaces 'continue' inside a callback scope
-        if (message.authPending) authPending += 1;
+        if (!message) {
+          protectUnreadable(header.id);
+          return; // 'return' replaces 'continue' inside a callback scope
+        }
+        if (message.authPending) {
+          authPending += 1;
+          protectUnreadable(header.id);
+        }
         const options = { now: startedAt, addressBooks };
         if (needsBody) {
           // The other conditions decide most messages, and those skip the read.
           const decided = decideWithoutBody(message, rule, options);
           if (decided !== null) {
-            if (decided) matchedIds.push(header.id);
+            if (!message.authPending && trackProgress) evaluatedIds.add(header.id);
+            if (decided) await recordMatch(header);
             return; // 'return' replaces 'continue' inside a callback scope
           }
           message.body = await readBody(bodyReads, header.id);
-          if (message.body === null) return; // 'return' replaces 'continue' inside a callback scope
+          if (message.body === null) {
+            protectUnreadable(header.id);
+            return; // 'return' replaces 'continue' inside a callback scope
+          }
           bodiesRead += 1;
         }
-        if (evaluateRule(message, rule,  options)) matchedIds.push(header.id);
+        if (!message.authPending && trackProgress) evaluatedIds.add(header.id);
+        if (evaluateRule(message, rule, options)) await recordMatch(header);
       });
     } catch (e) {
-      warn(`scan failed for folder ${folderId} in rule "${rule.name}"`, e);
+      warn(`scan failed for folder ${folderRef(folderId)} in rule ${ruleRef(rule)}`, e);
+      // Matches collected before the scan threw never received their actions,
+      // so remove them from resume progress to ensure the next run retries them.
+      for (const id of matchedIds) evaluatedIds.delete(id);
       scanFailed = true;
       continue;
+
+    }
+    // Protect matched messages BEFORE running actions so an action error
+    // cannot allow a later rule in the same run to act on them.
+    if (rule.stopProcessing === true) {
+      for (const id of matchedIds) {
+        if (stoppedMessages) stoppedMessages.add(id);
+        if (trackProgress) matchedProgressIds.add(id);
+      }
     }
     try {
       matched += matchedIds.length;
+      const copyKeysByAction = new Map();
+      const copyRemaining = new Map();
+      const skippedCopyIds = new Set();
+      const copiedIds = new Set();
       // Saved at once, like a header timeout: if a group never answers, the
       // last line saved shows where the action stopped.
-      await runActions(messenger, matchedIds, actionsOf(rule), (action, done, total) => {
-        log(`rule "${rule.name}": ${action.type} ${done} of ${total}`);
-        return flushLog();
+      const result = await runActions(messenger, matchedIds, actionsOf(rule), {
+        headers: matchedHeaders,
+        filterIds: async (action, candidateIds) => {
+          if (action.type !== 'copy' || !rule.id || !copyHistory) return candidateIds;
+          const { toCopy, skipped, keysById } = await copyHistory.filterUncopied(
+            rule.id,
+            action.folderId,
+            candidateIds,
+            matchedHeaders,
+            { checkDestination: hasMessageInFolder },
+          );
+          copyKeysByAction.set(action, keysById);
+          copyRemaining.set(action, toCopy.length);
+          for (const id of skipped) skippedCopyIds.add(id);
+          for (const id of toCopy) copiedIds.add(id);
+          return toCopy;
+        },
+        onBatch: async (action, batchIds) => {
+          if (action.type !== 'copy' || !rule.id || !copyHistory) return;
+          copyHistory.recordCopied(rule.id, action.folderId, batchIds, copyKeysByAction.get(action));
+          // Saved every COPY_CHECKPOINT_ADDS copies, and when the copy action
+          // ends. If a later action or a later rule never answers, the run
+          // doesn't reach its last save, and the next run would copy again.
+          const left = (copyRemaining.get(action) ?? 0) - batchIds.length;
+          copyRemaining.set(action, left);
+          await persistCopyHistory(copyStore, { force: left <= 0 });
+        },
+        onProgress: (action, done, total) => {
+          log(`rule ${ruleRef(rule)}: ${action.type} ${done} of ${total}`);
+          return flushLog();
+        },
       });
-      affected += matchedIds.length;
+      if (result.errors?.length > 0) {
+        warn(
+          `rule ${ruleRef(rule)}: ${result.errors.length} message update(s) failed`,
+          result.errors[0].error,
+        );
+        for (const err of result.errors) evaluatedIds.delete(err.id);
+        scanFailed = true;
+      }
+      for (const id of skippedCopyIds) {
+        if (!copiedIds.has(id)) alreadyCopied += 1;
+      }
+      affected += result.affected;
     } catch (e) {
-      warn(`action failed for rule "${rule.name}"`, e);
+      warn(`action failed for rule ${ruleRef(rule)}`, e);
+      for (const id of matchedIds) evaluatedIds.delete(id);
       scanFailed = true;
     }
+  }
+
+  // Carry forward matches from earlier resumed passes of this stopping rule so
+  // later rules in the current run still skip them (added after this rule's own
+  // loop so failed-action retries for this rule are never skipped by itself).
+  if (rule.stopProcessing === true && stoppedMessages) {
+    for (const id of resumedMatchedIds) stoppedMessages.add(id);
   }
 
   // A message whose headers did not arrive was left out, so the pass is not
@@ -603,12 +962,37 @@ async function runRule(
   if (bodySkipped > 0) scanFailed = true;
   // The same for a message whose SPF, DKIM, and DMARC check waits for a retry.
   // This is not an error, so the log line doesn't say WITH ERRORS.
-  const holdWatermark = scanFailed || authPending > 0;
+  // The same for a match that an earlier stopping rule could not decide on.
+  const holdWatermark = scanFailed || authPending > 0 || guardUndecided > 0;
 
   // Only advance the watermark on a clean pass, so a transient failure does not
-  // permanently skip the messages it could not read.
-  if (!holdWatermark && rule.id) {
-    runState[rule.id] = stampScan(runState[rule.id], kind, startedAt);
+  // permanently skip the messages it could not read. When a pass stops early
+  // because the read time budget ran out, remember evaluated ids (and, for a
+  // stopping rule, matched ids) so the next run resumes where this one left off
+  // instead of re-reading from message 1.
+  if (rule.id) {
+    if (!holdWatermark) {
+      runState[rule.id] = stampScan(runState[rule.id], kind, startedAt);
+      scanProgress?.clear(rule.id);
+    } else if (trackProgress && (headerReads.budgetReached || bodyReads.budgetReached)) {
+      scanProgress.recordPartial(
+        rule.id,
+        fingerprint,
+        evaluatedIds,
+        rule.stopProcessing === true ? matchedProgressIds : null,
+        kind,
+      );
+    }
+    runState[rule.id] = recordRuleRun(runState[rule.id], {
+      at: startedAt,
+      scanned,
+      matched,
+      affected,
+      error: scanFailed,
+      skippedHeaders: skipped,
+      skippedBodies: bodySkipped,
+      authPending,
+    });
   }
   const range = [
     bounds.fromDate ? `from ${bounds.fromDate.toISOString()}` : 'from start',
@@ -616,12 +1000,17 @@ async function runRule(
   ].filter(Boolean).join(' ');
   logUnless(
     quiet && affected === 0 && !scanFailed,
-    `rule "${rule.name}": ${kind} scan (${range}), ${scanned} scanned, ` +
+    `rule ${ruleRef(rule)}: ${kind} scan (${range}), ${scanned} scanned, ` +
       `${skipped > 0 ? `${skipped} skipped (headers unread), ` : ''}` +
       `${needsBody ? `${bodiesRead} bodies read, ` : ''}` +
       `${bodySkipped > 0 ? `${bodySkipped} skipped (body unread), ` : ''}` +
       `${authPending > 0 ? `${authPending} waiting for an auth check, ` : ''}${matched} matched, ` +
-      `${affected} actioned, ${Date.now() - startedAt.getTime()} ms${scanFailed ? ', WITH ERRORS' : ''}`,
+      `${guarded > 0 ? `${guarded} left to an earlier stopping rule, ` : ''}` +
+      `${guardUndecided > 0 ? `${guardUndecided} waiting for an earlier stopping rule, ` : ''}` +
+      `${alreadyCopied > 0 ? `${alreadyCopied} already copied, ` : ''}` +
+      `${affected} actioned, ${Date.now() - startedAt.getTime()} ms` +
+      `${readTime(headerReads.spentMs - headerMsBefore, bodyReads.spentMs - bodyMsBefore)}` +
+      `${scanFailed ? ', WITH ERRORS' : ''}`,
   );
   return affected;
 }
@@ -643,6 +1032,7 @@ async function runAllRules(
   reason = 'manual',
   { folderIds = null, ruleIds = null, background = false } = {},
 ) {
+  const runStartedAt = Date.now();
   // Taken before the first await, so an alarm that fires during this run adds
   // to a fresh set and is served by the run queued behind this one.
   const due = new Set(dueCronRules);
@@ -684,29 +1074,72 @@ async function runAllRules(
   const quietRun = selected.length > 0 && selected.every(quietRule);
   // Logged before the scan so a run that never finishes still leaves a trace.
   logUnless(quietRun, `run (${reason}) started: ${selected.length} of ${rules.length} rule(s)`);
-  const addressBooks = await loadAddressBooks(selected);
+  // A stopping rule guards the rules after it also when it is not part of this
+  // run, so its address books and its SPF, DKIM, and DMARC reads are loaded too.
+  // See stop-guard.js.
+  const guardContext = { now: new Date() };
+  const stopGuard = createStopGuard({
+    rules,
+    foldersOf: (rule) => scanned.get(rule) ?? [],
+    evaluate: (stopRule, header) => matchesStoppingRule(stopRule, header, guardContext),
+    onError: (stopRule, e) => warn(`stop check failed for rule ${ruleRef(stopRule)}`, e),
+  });
+  const guardRules = new Set(selected.flatMap((rule) => stopGuard.guardsAcross(rule, scanned.get(rule))));
+  const evaluated = [...new Set([...selected, ...guardRules])];
+  const addressBooks = await loadAddressBooks(evaluated);
   // Shared by every rule of the run: see HEADER_TIMEOUT_LIMIT.
   const headerReads = await newHeaderReads();
   // Shared too, so the download budget covers the whole run.
-  const authReads = selected.some(requiresRaw) ? await newAuthReads(advanced) : null;
+  const authReads = evaluated.some(requiresRaw) ? await newAuthReads(advanced) : null;
   // Shared too: see HEADER_TIMEOUT_LIMIT.
   const bodyReads = newBodyReads();
+  Object.assign(guardContext, { addressBooks, headerReads, authReads, bodyReads });
+  // Pruned against the full rule list (not `selected`), so a single-rule or
+  // new-mail run never drops another rule's copy history.
+  const copyStore = await loadCopyHistory(rules);
+  const scanProgress = await loadScanProgress(rules);
+  // Tracks messages matched (or unreadable) by a rule with `stopProcessing: true`
+  // so later rules in this run skip them. The stop guard covers the messages
+  // that a stopping rule did not scan in this run.
+  const stoppedMessages = new Set();
   let total = 0;
 
-  for (const rule of selected) {
-    total += await runRule(
-      rule, scanned.get(rule), runState, isManual(rule), addressBooks, advanced, headerReads,
-      authReads, bodyReads, quietRule(rule),
-    );
+  try {
+    for (const rule of selected) {
+      total += await runRule(
+        rule,
+        scanned.get(rule),
+        runState,
+        isManual(rule),
+        addressBooks,
+        advanced,
+        headerReads,
+        authReads,
+        bodyReads,
+        copyStore,
+        scanProgress,
+        quietRule(rule),
+        stoppedMessages,
+        stopGuard,
+      );
+    }
+  } finally {
+    await persistCopyHistory(copyStore, { force: true });
+    await persistScanProgress(scanProgress);
   }
 
   await saveRunState(runState);
   if (authReads) await finishAuthReads(authReads, quietRun);
-  let msg = `run (${reason}) complete: ${total} message(s) affected across ` +
-      `${selected.length} of ${rules.length} rule(s)`;
-  logUnless( quietRun && total === 0, msg);
+  const runMs = Date.now() - runStartedAt;
+  const summary =
+    `run (${reason}) complete: ${total} message(s) affected across ` +
+    `${selected.length} of ${rules.length} rule(s) in ${runMs} ms` +
+    `${describeReads('header reads', headerReads)}${describeReads('body reads', bodyReads)}`;
+  // A slow run is never quiet: it is what a report is for.
+  if (runMs >= SLOW_RUN_MS) warn(`slow ${summary}`);
+  else logUnless(quietRun && total === 0, summary);
   await flushLog();
-  if (total > 0) sendBalloon(msg, `Folder Filter Scheduler processed ${total} message(s)`);
+  if (total > 0) sendBalloon(summary, `Folder Filter Scheduler processed ${total} message(s)`);
   return total;
 }
 
@@ -1013,9 +1446,59 @@ function registerMenu() {
   return menuBuild;
 }
 
+async function stashDraftRule(rule) {
+  const area = messenger.storage.session ?? messenger.storage.local;
+  const payload = { id: newId(), rule };
+  await area.set({ [PENDING_DRAFT_KEY]: payload });
+  return payload;
+}
+
+async function takeDraftRule() {
+  const area = messenger.storage.session ?? messenger.storage.local;
+  const stored = await area.get({ [PENDING_DRAFT_KEY]: null });
+  await area.remove(PENDING_DRAFT_KEY);
+  return stored?.[PENDING_DRAFT_KEY] ?? null;
+}
+
+async function handleCreateRule(info) {
+  let first = null;
+  await eachMessage(info.selectedMessages, (message) => {
+    if (!first) first = message;
+  });
+  if (!first) return;
+
+  // Peek at full headers with a short timeout to grab List-Id when available;
+  // fall back cleanly to the free indexed author/subject if offline or slow.
+  let headers = null;
+  try {
+    const headerReads = await newHeaderReads({ timeoutMs: DRAFT_HEADER_TIMEOUT_MS, limit: 1 });
+    headers = await readHeadersOrSkip(headerReads, first.id, first.folder?.accountId);
+  } catch (e) {
+    warn('could not read headers for draft rule', first.id, e);
+  }
+
+  const rule = draftRuleFromMessage(first, headers, info.displayedFolder?.id ?? null);
+  const payload = await stashDraftRule(rule);
+
+  // If an options page is already open, hand the draft straight to it and clear
+  // the stashed copy; otherwise opening the options page picks it up on init().
+  const delivered = await messenger.runtime
+    .sendMessage({ command: 'draftRule', draftId: payload.id, rule: payload.rule })
+    .catch(() => null);
+  if (delivered?.handled) {
+    const area = messenger.storage.session ?? messenger.storage.local;
+    await area.remove(PENDING_DRAFT_KEY).catch(() => {});
+  }
+  await messenger.runtime.openOptionsPage();
+}
+
 messenger.menus.onClicked.addListener((info) => {
   if (info.menuItemId === MENU_HARVEST) {
     handleHarvest(info).catch((e) => warn('harvest failed', e));
+    return;
+  }
+  if (info.menuItemId === MENU_CREATE_RULE) {
+    handleCreateRule(info).catch((e) => warn('create rule from message failed', e));
     return;
   }
   const ruleId = ruleIdFromMenuItem(info.menuItemId);
@@ -1116,11 +1599,111 @@ if (messenger.messages?.onNewMailReceived?.addListener) {
   }, true);
 }
 
+/**
+ * Side-effect-free dry run for the options page's "Test" button.
+ *
+ * Scans the candidate rule's folders (even when unsaved or turned off) using
+ * the exact same matcher, query bounds, pushdown, and reader budgets as a real
+ * run, without executing any action, advancing runState, or logging message
+ * content to diagnostics.
+ */
+async function testRuleDryRun(rule) {
+  const startedAt = new Date();
+  const { advanced } = await loadConfig();
+  const allFolders = await loadAllFolders([rule]);
+  const folderIds = resolveRuleFolders(rule, allFolders);
+  if (folderIds.length === 0) {
+    return {
+      ok: true,
+      scanned: 0,
+      matched: 0,
+      truncated: false,
+      samples: [],
+      skippedHeaders: 0,
+      skippedBodies: 0,
+      authPending: 0,
+      scanFailed: false,
+    };
+  }
+
+  const fetchFull = requiresFullMessage(rule);
+  const needsBody = requiresBody(rule);
+  const addressBooks = await loadAddressBooks([{ ...rule, enabled: true }]);
+  const headerReads = await newHeaderReads();
+  const authReads = requiresRaw(rule) ? await newAuthReads(advanced) : null;
+  const bodyReads = newBodyReads();
+  const bounds = queryBoundsFor(rule, { kind: 'full', fromDate: undefined }, startedAt);
+  const filter = queryFilterFor(rule);
+  const queryOpts = { ...bounds, ...filter };
+
+  let scanned = 0;
+  let matched = 0;
+  let authPending = 0;
+  let scanFailed = false;
+  const samples = [];
+
+  for (const folderId of filter.impossible ? [] : folderIds) {
+    const recordMatch = (header) => {
+      matched += 1;
+      if (samples.length < DRY_RUN_SAMPLE_CAP) {
+        samples.push(dryRunSampleOf(header, folderId));
+      }
+    };
+    try {
+      await messagesInFolder(folderId, queryOpts, async (header) => {
+        scanned += 1;
+        const message = await normalize(header, fetchFull, headerReads, authReads);
+        if (!message) return; // 'return' replaces 'continue' inside a callback scope
+        if (message.authPending) authPending += 1;
+        const options = { now: startedAt, addressBooks };
+        if (needsBody) {
+          const decided = decideWithoutBody(message, rule, options);
+          if (decided !== null) {
+            if (decided) recordMatch(header);
+            return; // 'return' replaces 'continue' inside a callback scope
+
+          }
+          message.body = await readBody(bodyReads, header.id);
+          if (message.body === null) return; // 'return' replaces 'continue' inside a callback scope
+        }
+        if (evaluateRule(message, rule, options)) recordMatch(header);
+      });
+    } catch (e) {
+      warn(`dry run failed for folder ${folderRef(folderId)} in rule ${ruleRef(rule)}`, e);
+      scanFailed = true;
+    }
+  }
+
+  // Save any freshly verified DKIM results without arming AUTH_RETRY_ALARM:
+  // pressing Test must never trigger a background run of saved rules.
+  if (authReads) await finishAuthReads(authReads, true, { scheduleRetry: false });
+  log(
+    `dry run ${ruleRef(rule)}: ${scanned} scanned, ${matched} would match, ${Date.now() - startedAt.getTime()} ms` +
+      (scanFailed ? ', WITH ERRORS' : ''),
+  );
+  await flushLog();
+
+  return {
+    ok: true,
+    scanned,
+    matched,
+    truncated: matched > samples.length,
+    samples,
+    skippedHeaders: headerReads.skipped,
+    skippedBodies: bodyReads.skipped,
+    authPending,
+    scanFailed,
+  };
+}
+
 messenger.runtime.onMessage.addListener((msg) => {
   if (msg?.command === 'runNow') {
     // A rule id is the Run button on one rule; without it, every rule runs.
     const scope = typeof msg.ruleId === 'string' ? { ruleIds: new Set([msg.ruleId]) } : {};
     return runner.request('manual', scope).then((affected) => ({ ok: true, affected }));
+  }
+  if (msg?.command === 'testRule' && msg.rule && typeof msg.rule === 'object') {
+    return testRuleDryRun(msg.rule);
   }
   if (msg?.command === 'reschedule') {
     // The options page sends this after a save, so the rules might be new,
@@ -1144,6 +1727,9 @@ messenger.runtime.onMessage.addListener((msg) => {
       const merged = await mergeHarvestedDomains(msg.domains ?? [], msg.folderId ?? null);
       return { ok: true, ...merged };
     })();
+  }
+  if (msg?.command === 'takeDraftRule') {
+    return takeDraftRule().then((draft) => ({ ok: true, draft }));
   }
   return undefined;
 });

@@ -80,10 +80,10 @@
     "message": "진단"
   },
   "diag_hint": {
-    "message": "기대와 다르게 동작하면 메시지와 함께 이 보고서를 보내 주세요. 보고서에는 Thunderbird 버전, 각 규칙의 구조, 최근 실행 내용이 들어 있습니다. 아래 상자를 선택하지 않으면 주소, 도메인, 패턴, 폴더 이름은 빠집니다. 여기 보이는 내용이 공유되는 내용 그대로입니다."
+    "message": "기대와 다르게 동작하면 메시지와 함께 이 보고서를 보내 주세요. 보고서에는 Thunderbird 버전, 각 규칙의 구조, 최근 실행 내용이 들어 있습니다. 아래 상자를 선택하지 않으면 주소, 도메인, 패턴, 폴더 이름, 규칙 이름은 빠집니다. 여기 보이는 내용이 공유되는 내용 그대로입니다."
   },
   "diag_includeValues": {
-    "message": "규칙 값 포함 (주소, 도메인, 패턴, 폴더)"
+    "message": "규칙 값 포함 (주소, 도메인, 패턴, 폴더, 규칙 이름)"
   },
   "diag_copy": {
     "message": "보고서 복사"
@@ -1110,5 +1110,323 @@
   },
   "confirm_readFailed": {
     "message": "선택 항목을 읽을 수 없습니다: $1"
+  },
+  "menu_createRule": {
+    "message": "이 메시지에서 규칙 만들기…"
+  },
+  "options_importTitle": {
+    "message": "백업(.json) 또는 Thunderbird msgFilterRules.dat 파일 가져오기"
+  },
+  "field_to_cc": {
+    "message": "받는 사람 또는 참조"
+  },
+  "field_custom_header": {
+    "message": "사용자 지정 헤더…"
+  },
+  "field_size": {
+    "message": "크기"
+  },
+  "op_largerThan": {
+    "message": "보다 큼"
+  },
+  "op_smallerThan": {
+    "message": "보다 작음"
+  },
+  "op_sizeOnly": {
+    "message": "$1 (크기 필드 전용)"
+  },
+  "op_sizeOnlyReason": {
+    "message": "크기 필드에서만 사용할 수 있습니다."
+  },
+  "cond_customHeaderPlaceholder": {
+    "message": "예: List-Unsubscribe"
+  },
+  "cond_customHeaderLabel": {
+    "message": "사용자 지정 헤더 이름"
+  },
+  "cond_customHeaderHint": {
+    "message": "<code>List-Unsubscribe</code>, <code>X-Spam-Status</code>, <code>Return-Path</code> 등 임의의 이메일 헤더 이름을 입력하세요. 읽으려면 각 메시지의 헤더를 다운로드하므로 기본 필드보다 느립니다."
+  },
+  "cond_sizeUnitLabel": {
+    "message": "크기 단위"
+  },
+  "action_removeTag": {
+    "message": "태그 제거…"
+  },
+  "action_removeTagHint": {
+    "message": "메시지의 다른 태그는 유지하면서 지정한 Thunderbird 태그 하나를 제거합니다."
+  },
+  "action_clearTags": {
+    "message": "모든 태그 제거"
+  },
+  "action_clearTagsHint": {
+    "message": "일치하는 메시지를 이동하지 않고 모든 태그를 제거합니다."
+  },
+  "summary_size": {
+    "message": "$1 $2 $3 $4"
+  },
+  "summary_removeTagAction": {
+    "message": "태그 $1 제거"
+  },
+  "reject_size": {
+    "message": "크기 조건에는 양수가 필요합니다 (입력값: \"$1\")"
+  },
+  "reject_sizeEmpty": {
+    "message": "크기 조건에는 양수가 필요합니다 (비어 있음)"
+  },
+  "reject_customHeader": {
+    "message": "사용자 지정 헤더 이름 \"$1\"이(가) 올바르지 않습니다"
+  },
+  "reject_customHeaderEmpty": {
+    "message": "사용자 지정 헤더 조건에 헤더 이름이 없습니다"
+  },
+  "import_sizeValue": {
+    "message": "$1: 크기는 KB 또는 MB 단위의 양수여야 합니다"
+  },
+  "import_unknownActionFolder": {
+    "message": "$1: \"$2\"의 대상 폴더가 이 프로필에 없어 규칙을 건너뛰었습니다"
+  },
+  "import_tbNoFilters": {
+    "message": "이 파일에서 Thunderbird 필터를 찾을 수 없습니다"
+  },
+  "import_tbMatchAllUnsupported": {
+    "message": "$1: \"모든 메시지 일치\" 필터는 지원되지 않아 규칙을 건너뛰었습니다"
+  },
+  "import_tbBadCondition": {
+    "message": "$1: 필터 조건을 읽을 수 없어 규칙을 건너뛰었습니다"
+  },
+  "import_tbMixedLogic": {
+    "message": "$1: 혼합된 AND/OR 조건을 단일 모드로 단순화했습니다. 저장 전에 확인하세요"
+  },
+  "import_tbUnsupportedCondition": {
+    "message": "$1: 지원되지 않는 Thunderbird 조건 \"$2\"을(를) 제외했습니다"
+  },
+  "import_tbBookMappedAll": {
+    "message": "$1: 주소록을 모든 주소록으로 연결했습니다. 저장 전에 확인하세요"
+  },
+  "import_tbMissingFolder": {
+    "message": "$1: \"$2\"의 대상 폴더 \"$3\"을(를) 찾을 수 없어 규칙을 건너뛰었습니다"
+  },
+  "import_tbUnsupportedAction": {
+    "message": "$1: 지원되지 않는 Thunderbird 동작 \"$2\"을(를) 제외했습니다"
+  },
+  "status_notSavedCustomHeader": {
+    "message": "저장되지 않음: “$1”에 유효한 헤더 이름을 입력하세요 (영문자, 숫자, 하이픈, 예: List-Unsubscribe)."
+  },
+  "status_importRemapped_one": {
+    "message": "다른 프로필의 폴더 $1개를 다시 연결했습니다."
+  },
+  "status_importRemapped_other": {
+    "message": "다른 프로필의 폴더 $1개를 다시 연결했습니다."
+  },
+  "status_importTbPickFolders": {
+    "message": "저장하기 전에 각 규칙이 감시할 폴더를 선택하세요."
+  },
+  "status_draftCreated": {
+    "message": "선택한 메시지에서 규칙 초안을 만들었습니다. 동작을 선택하고 저장을 누르세요."
+  },
+  "options_filterRules": {
+    "message": "규칙 필터링…"
+  },
+  "options_filterNoMatches": {
+    "message": "일치하는 규칙 없음"
+  },
+  "options_filterShowing": {
+    "message": "$2개 중 $1개 규칙 표시 중"
+  },
+  "rule_moveUp": {
+    "message": "규칙 위로 이동"
+  },
+  "rule_moveDown": {
+    "message": "규칙 아래로 이동"
+  },
+  "rule_duplicate": {
+    "message": "복제"
+  },
+  "rule_duplicateTitle": {
+    "message": "이 규칙의 사본 만들기"
+  },
+  "rule_copyName": {
+    "message": "$1 (사본)"
+  },
+  "rule_test": {
+    "message": "테스트"
+  },
+  "rule_testTitle": {
+    "message": "메일을 이동, 태그 지정 또는 삭제하지 않고 일치하는 메시지 미리보기"
+  },
+  "rule_stopProcessing": {
+    "message": "일치한 메시지에서 이후 규칙 실행 중지"
+  },
+  "summary_stopProcessing": {
+    "message": "이후 규칙 중지"
+  },
+  "meta_justNow": {
+    "message": "방금 전"
+  },
+  "meta_minutesAgo_one": {
+    "message": "$1분 전"
+  },
+  "meta_minutesAgo_other": {
+    "message": "$1분 전"
+  },
+  "meta_hoursAgo_one": {
+    "message": "$1시간 전"
+  },
+  "meta_hoursAgo_other": {
+    "message": "$1시간 전"
+  },
+  "meta_daysAgo_one": {
+    "message": "$1일 전"
+  },
+  "meta_daysAgo_other": {
+    "message": "$1일 전"
+  },
+  "meta_lastRan": {
+    "message": "마지막 실행: $1"
+  },
+  "meta_neverRan": {
+    "message": "아직 실행되지 않음"
+  },
+  "meta_matched_one": {
+    "message": "$1개 일치"
+  },
+  "meta_matched_other": {
+    "message": "$1개 일치"
+  },
+  "meta_actioned_one": {
+    "message": "$1개 처리"
+  },
+  "meta_actioned_other": {
+    "message": "$1개 처리"
+  },
+  "meta_warnErrors": {
+    "message": "마지막 실행에 오류 발생"
+  },
+  "meta_warnBookAccess": {
+    "message": "주소록 접근을 허용할 때까지 주소록 조건은 일치하지 않습니다"
+  },
+  "meta_warnDnsAccess": {
+    "message": "DNS 서버 접근을 허용할 때까지 DKIM 및 DMARC 조건은 일치하지 않습니다"
+  },
+  "test_close": {
+    "message": "미리보기 닫기"
+  },
+  "test_running": {
+    "message": "테스트 중… (메일은 변경되지 않습니다)"
+  },
+  "test_summary_one": {
+    "message": "모의 실행: $2개 중 $1개 메시지 일치 예정 (변경 없음)"
+  },
+  "test_summary_other": {
+    "message": "모의 실행: $2개 중 $1개 메시지 일치 예정 (변경 없음)"
+  },
+  "test_truncated": {
+    "message": "처음 $1개 일치 항목을 표시합니다."
+  },
+  "test_skippedHeaders_one": {
+    "message": "$1개 메시지 건너뜀 (헤더 읽지 못함)."
+  },
+  "test_skippedHeaders_other": {
+    "message": "$1개 메시지 건너뜀 (헤더 읽지 못함)."
+  },
+  "test_skippedBodies_one": {
+    "message": "$1개 메시지 건너뜀 (본문 읽지 못함)."
+  },
+  "test_skippedBodies_other": {
+    "message": "$1개 메시지 건너뜀 (본문 읽지 못함)."
+  },
+  "test_authPending_one": {
+    "message": "$1개 메시지가 인증 확인 대기 중입니다."
+  },
+  "test_authPending_other": {
+    "message": "$1개 메시지가 인증 확인 대기 중입니다."
+  },
+  "test_scanErrors": {
+    "message": "일부 폴더를 검사할 수 없었습니다."
+  },
+  "test_noMatches": {
+    "message": "일치하는 메시지가 없습니다. 이동, 태그 지정 또는 삭제되는 메일이 없습니다."
+  },
+  "test_noSubject": {
+    "message": "(제목 없음)"
+  },
+  "test_failed": {
+    "message": "테스트 실패: $1"
+  },
+  "status_testNoFolder": {
+    "message": "테스트하기 전에 “$1”의 폴더를 하나 이상 선택하세요."
+  },
+  "status_orderChanged": {
+    "message": "규칙 순서가 변경되었습니다. 저장을 눌러 유지하세요."
+  },
+  "status_ruleDuplicated": {
+    "message": "“$1”(으)로 복제되었습니다. 확인 후 저장을 누르세요."
+  },
+  "rule_stopProcessingTitle": {
+    "message": "메시지가 이 규칙과 일치하는 동안 이후 규칙은 해당 메시지를 처리하지 않습니다. 이후 규칙을 단독으로 실행하거나 자체 일정으로 실행할 때도 같습니다"
+  },
+  "test_unknownError": {
+    "message": "모의 실행 실패"
+  },
+  "import_tbSkippedWidened": {
+    "message": "$1: AND 필터에서 지원되지 않는 조건을 제외하면 의도보다 많은 메일이 일치하므로 규칙을 건너뛰었습니다"
+  },
+  "import_skippedWidened": {
+    "message": "$1: 모든 조건을 요구하는 규칙에서 조건을 제외하면 의도보다 많은 메일이 일치하므로 규칙을 건너뛰었습니다"
+  },
+  "import_skippedDroppedAction": {
+    "message": "$1: 동작 하나를 가져올 수 없고, 그 동작 없이 규칙이 메일을 이동하거나 삭제하게 되므로 건너뛰었습니다"
+  },
+  "import_tbNotAutomatic": {
+    "message": "$1: Thunderbird는 이 필터를 수동, 보낸 후 또는 보관 전에만 실행하므로 꺼진 상태로 가져왔습니다"
+  },
+  "reject_blankValue": {
+    "message": "값이 없는 조건이 있어 해당 조건은 일치하지 않습니다"
+  },
+  "reject_badRegex": {
+    "message": "정규식 \"$1\"이(가) 올바르지 않아 해당 조건은 일치하지 않습니다"
+  },
+  "import_invalidRegex": {
+    "message": "$1: 정규식이 올바르지 않습니다"
+  },
+  "folders_missing": {
+    "message": "찾을 수 없는 폴더"
+  },
+  "action_typeLabel": {
+    "message": "동작"
+  },
+  "action_folderLabel": {
+    "message": "대상 폴더"
+  },
+  "action_remove": {
+    "message": "이 동작 삭제"
+  },
+  "cond_fieldLabel": {
+    "message": "필드"
+  },
+  "cond_operatorLabel": {
+    "message": "연산자"
+  },
+  "cond_bookLabel": {
+    "message": "주소록"
+  },
+  "cond_remove": {
+    "message": "이 조건 삭제"
+  },
+  "cond_domainsLabel": {
+    "message": "도메인 (한 줄에 하나)"
+  },
+  "status_importSettings": {
+    "message": "이 파일은 다음 설정도 바꿨습니다: $1. 저장하기 전에 확인하세요."
+  },
+  "import_settingInterval": {
+    "message": "실행 간격"
+  },
+  "import_settingAdvanced": {
+    "message": "고급 설정"
+  },
+  "import_settingAllowlist": {
+    "message": "보호된 도메인"
   }
 }

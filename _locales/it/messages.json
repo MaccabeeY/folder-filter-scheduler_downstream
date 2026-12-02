@@ -80,10 +80,10 @@
     "message": "Diagnostica"
   },
   "diag_hint": {
-    "message": "Se qualcosa non funziona come previsto, invia questo rapporto insieme al tuo messaggio. Contiene la versione di Thunderbird, la struttura di ogni regola e cosa hanno fatto le ultime esecuzioni. Indirizzi, domini, pattern e nomi delle cartelle sono esclusi, a meno che tu non selezioni la casella qui sotto. Ciò che vedi qui è esattamente ciò che verrà condiviso."
+    "message": "Se qualcosa non funziona come previsto, invia questo rapporto insieme al tuo messaggio. Contiene la versione di Thunderbird, la struttura di ogni regola e cosa hanno fatto le ultime esecuzioni. Indirizzi, domini, pattern, nomi delle cartelle e nomi delle regole sono esclusi, a meno che tu non selezioni la casella qui sotto. Ciò che vedi qui è esattamente ciò che verrà condiviso."
   },
   "diag_includeValues": {
-    "message": "Includi i valori delle regole (indirizzi, domini, pattern, cartelle)"
+    "message": "Includi i valori delle regole (indirizzi, domini, pattern, cartelle, nomi delle regole)"
   },
   "diag_copy": {
     "message": "Copia rapporto"
@@ -1191,5 +1191,323 @@
   },
   "confirm_readFailed": {
     "message": "Impossibile leggere la selezione: $1"
+  },
+  "menu_createRule": {
+    "message": "Crea regola da questo messaggio…"
+  },
+  "options_importTitle": {
+    "message": "Importa backup (.json) o file msgFilterRules.dat di Thunderbird"
+  },
+  "field_to_cc": {
+    "message": "A o CC"
+  },
+  "field_custom_header": {
+    "message": "Intestazione personalizzata…"
+  },
+  "field_size": {
+    "message": "dimensione"
+  },
+  "op_largerThan": {
+    "message": "maggiore di"
+  },
+  "op_smallerThan": {
+    "message": "minore di"
+  },
+  "op_sizeOnly": {
+    "message": "$1 (solo campo dimensione)"
+  },
+  "op_sizeOnlyReason": {
+    "message": "Funziona solo con il campo dimensione."
+  },
+  "cond_customHeaderPlaceholder": {
+    "message": "es. List-Unsubscribe"
+  },
+  "cond_customHeaderLabel": {
+    "message": "Nome intestazione personalizzata"
+  },
+  "cond_customHeaderHint": {
+    "message": "Inserisci il nome di qualsiasi intestazione email, come <code>List-Unsubscribe</code>, <code>X-Spam-Status</code> o <code>Return-Path</code>. Per leggerla, l’estensione scarica le intestazioni di ogni messaggio, quindi questo controllo è più lento dei campi integrati."
+  },
+  "cond_sizeUnitLabel": {
+    "message": "Unità di dimensione"
+  },
+  "action_removeTag": {
+    "message": "Rimuovi etichetta…"
+  },
+  "action_removeTagHint": {
+    "message": "Rimuove una delle tue etichette Thunderbird senza modificare le altre etichette del messaggio."
+  },
+  "action_clearTags": {
+    "message": "Rimuovi tutte le etichette"
+  },
+  "action_clearTagsHint": {
+    "message": "Rimuove tutte le etichette dai messaggi corrispondenti senza spostarli."
+  },
+  "summary_size": {
+    "message": "$1 $2 $3 $4"
+  },
+  "summary_removeTagAction": {
+    "message": "Rimuovi etichetta $1"
+  },
+  "reject_size": {
+    "message": "la condizione dimensione richiede un numero positivo (ricevuto \"$1\")"
+  },
+  "reject_sizeEmpty": {
+    "message": "la condizione dimensione richiede un numero positivo (vuoto)"
+  },
+  "reject_customHeader": {
+    "message": "il nome dell’intestazione personalizzata \"$1\" non è valido"
+  },
+  "reject_customHeaderEmpty": {
+    "message": "la condizione intestazione personalizzata non ha un nome"
+  },
+  "import_sizeValue": {
+    "message": "$1: la dimensione richiede un numero positivo in KB o MB"
+  },
+  "import_unknownActionFolder": {
+    "message": "$1: la cartella di destinazione per \"$2\" non è presente in questo profilo, regola saltata"
+  },
+  "import_tbNoFilters": {
+    "message": "Nessun filtro di Thunderbird trovato in questo file"
+  },
+  "import_tbMatchAllUnsupported": {
+    "message": "$1: i filtri \"Tutti i messaggi\" non sono supportati, regola saltata"
+  },
+  "import_tbBadCondition": {
+    "message": "$1: impossibile leggere la condizione del filtro, regola saltata"
+  },
+  "import_tbMixedLogic": {
+    "message": "$1: condizioni E/O miste semplificate in una sola modalità, verifica prima di salvare"
+  },
+  "import_tbUnsupportedCondition": {
+    "message": "$1: condizione Thunderbird non supportata \"$2\", scartata"
+  },
+  "import_tbBookMappedAll": {
+    "message": "$1: rubrica mappata su Tutte le rubriche, verifica prima di salvare"
+  },
+  "import_tbMissingFolder": {
+    "message": "$1: cartella di destinazione \"$3\" per \"$2\" non trovata, regola saltata"
+  },
+  "import_tbUnsupportedAction": {
+    "message": "$1: azione Thunderbird non supportata \"$2\", scartata"
+  },
+  "status_notSavedCustomHeader": {
+    "message": "Non salvato: inserisci un nome di intestazione valido per «$1» (lettere, cifre e trattini, es. List-Unsubscribe)."
+  },
+  "status_importRemapped_one": {
+    "message": "Ricollegata $1 cartella da un altro profilo."
+  },
+  "status_importRemapped_other": {
+    "message": "Ricollegate $1 cartelle da un altro profilo."
+  },
+  "status_importTbPickFolders": {
+    "message": "Scegli le cartelle che ogni regola deve controllare prima di salvare."
+  },
+  "status_draftCreated": {
+    "message": "Bozza di regola creata dal messaggio selezionato. Scegli un’azione e premi Salva."
+  },
+  "options_filterRules": {
+    "message": "Filtra regole…"
+  },
+  "options_filterNoMatches": {
+    "message": "Nessuna regola corrispondente"
+  },
+  "options_filterShowing": {
+    "message": "Mostrate $1 di $2 regole"
+  },
+  "rule_moveUp": {
+    "message": "Sposta regola su"
+  },
+  "rule_moveDown": {
+    "message": "Sposta regola giù"
+  },
+  "rule_duplicate": {
+    "message": "Duplica"
+  },
+  "rule_duplicateTitle": {
+    "message": "Crea una copia di questa regola"
+  },
+  "rule_copyName": {
+    "message": "$1 (copia)"
+  },
+  "rule_test": {
+    "message": "Testa"
+  },
+  "rule_testTitle": {
+    "message": "Anteprima dei messaggi corrispondenti senza spostare, etichettare o eliminare nulla"
+  },
+  "rule_stopProcessing": {
+    "message": "Interrompi le regole successive sui messaggi corrispondenti"
+  },
+  "summary_stopProcessing": {
+    "message": "ferma regole successive"
+  },
+  "meta_justNow": {
+    "message": "proprio ora"
+  },
+  "meta_minutesAgo_one": {
+    "message": "$1 min fa"
+  },
+  "meta_minutesAgo_other": {
+    "message": "$1 min fa"
+  },
+  "meta_hoursAgo_one": {
+    "message": "$1 ora fa"
+  },
+  "meta_hoursAgo_other": {
+    "message": "$1 ore fa"
+  },
+  "meta_daysAgo_one": {
+    "message": "$1 giorno fa"
+  },
+  "meta_daysAgo_other": {
+    "message": "$1 giorni fa"
+  },
+  "meta_lastRan": {
+    "message": "Ultima esecuzione $1"
+  },
+  "meta_neverRan": {
+    "message": "Mai eseguita"
+  },
+  "meta_matched_one": {
+    "message": "$1 corrispondente"
+  },
+  "meta_matched_other": {
+    "message": "$1 corrispondenti"
+  },
+  "meta_actioned_one": {
+    "message": "$1 elaborato"
+  },
+  "meta_actioned_other": {
+    "message": "$1 elaborati"
+  },
+  "meta_warnErrors": {
+    "message": "Ultima esecuzione con errori"
+  },
+  "meta_warnBookAccess": {
+    "message": "Le condizioni sulla rubrica non corrisponderanno finché non consenti l’accesso alla rubrica"
+  },
+  "meta_warnDnsAccess": {
+    "message": "Le condizioni DKIM e DMARC non corrisponderanno finché non consenti l’accesso al server DNS"
+  },
+  "test_close": {
+    "message": "Chiudi anteprima"
+  },
+  "test_running": {
+    "message": "Test in corso… (nessun messaggio verrà modificato)"
+  },
+  "test_summary_one": {
+    "message": "Simulazione: corrisponderebbe $1 di $2 messaggi (nessun messaggio modificato)"
+  },
+  "test_summary_other": {
+    "message": "Simulazione: corrisponderebbero $1 di $2 messaggi (nessun messaggio modificato)"
+  },
+  "test_truncated": {
+    "message": "Mostrate le prime $1 corrispondenze."
+  },
+  "test_skippedHeaders_one": {
+    "message": "$1 messaggio saltato (intestazioni non lette)."
+  },
+  "test_skippedHeaders_other": {
+    "message": "$1 messaggi saltati (intestazioni non lette)."
+  },
+  "test_skippedBodies_one": {
+    "message": "$1 messaggio saltato (corpo non letto)."
+  },
+  "test_skippedBodies_other": {
+    "message": "$1 messaggi saltati (corpo non letto)."
+  },
+  "test_authPending_one": {
+    "message": "$1 messaggio in attesa di controllo autenticazione."
+  },
+  "test_authPending_other": {
+    "message": "$1 messaggi in attesa di controllo autenticazione."
+  },
+  "test_scanErrors": {
+    "message": "Impossibile analizzare alcune cartelle."
+  },
+  "test_noMatches": {
+    "message": "Nessun messaggio corrispondente. Nulla verrebbe spostato, etichettato o eliminato."
+  },
+  "test_noSubject": {
+    "message": "(nessun oggetto)"
+  },
+  "test_failed": {
+    "message": "Test non riuscito: $1"
+  },
+  "status_testNoFolder": {
+    "message": "Scegli almeno una cartella per «$1» prima di testarla."
+  },
+  "status_orderChanged": {
+    "message": "Ordine delle regole modificato. Premi Salva per confermare."
+  },
+  "status_ruleDuplicated": {
+    "message": "Duplicata come «$1». Controllala e premi Salva."
+  },
+  "rule_stopProcessingTitle": {
+    "message": "Le regole successive non agiscono su un messaggio finché corrisponde a questa regola, anche quando una regola successiva viene eseguita da sola o con una propria pianificazione"
+  },
+  "test_unknownError": {
+    "message": "Simulazione non riuscita"
+  },
+  "import_tbSkippedWidened": {
+    "message": "$1: saltata perché rimuovere una condizione non supportata da un filtro E farebbe corrispondere più messaggi del previsto"
+  },
+  "import_skippedWidened": {
+    "message": "$1: saltata perché rimuovere una condizione da una regola che richiede tutte le condizioni farebbe corrispondere più messaggi del previsto"
+  },
+  "import_skippedDroppedAction": {
+    "message": "$1: saltata perché un’azione non è stata importata e la regola sposterebbe o eliminerebbe i messaggi senza di essa"
+  },
+  "import_tbNotAutomatic": {
+    "message": "$1: Thunderbird esegue questo filtro solo manualmente, dopo l’invio o prima dell’archiviazione, quindi viene importato disattivato"
+  },
+  "reject_blankValue": {
+    "message": "una condizione non ha un valore, quindi non corrisponderà"
+  },
+  "reject_badRegex": {
+    "message": "l’espressione regolare «$1» non è valida, quindi non corrisponderà"
+  },
+  "import_invalidRegex": {
+    "message": "$1: l’espressione regolare non è valida"
+  },
+  "folders_missing": {
+    "message": "Cartelle non trovate"
+  },
+  "action_typeLabel": {
+    "message": "Azione"
+  },
+  "action_folderLabel": {
+    "message": "Cartella di destinazione"
+  },
+  "action_remove": {
+    "message": "Rimuovi questa azione"
+  },
+  "cond_fieldLabel": {
+    "message": "Campo"
+  },
+  "cond_operatorLabel": {
+    "message": "Operatore"
+  },
+  "cond_bookLabel": {
+    "message": "Rubrica"
+  },
+  "cond_remove": {
+    "message": "Rimuovi questa condizione"
+  },
+  "cond_domainsLabel": {
+    "message": "Domini, uno per riga"
+  },
+  "status_importSettings": {
+    "message": "Il file ha sostituito anche queste impostazioni: $1. Controllale prima di salvare."
+  },
+  "import_settingInterval": {
+    "message": "intervallo di esecuzione"
+  },
+  "import_settingAdvanced": {
+    "message": "impostazioni avanzate"
+  },
+  "import_settingAllowlist": {
+    "message": "domini protetti"
   }
 }
