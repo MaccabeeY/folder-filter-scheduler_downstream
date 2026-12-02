@@ -58,16 +58,26 @@
         Domains here are skipped when adding spam domains from the message list, so a
         mistaken selection cannot block a major provider. One domain per line.
       </p>
-      <textarea id="allowlist" rows="6" spellcheck="false"></textarea>
+      <textarea id="allowlist" rows="6" spellcheck="false" aria-label="Protected domains (never blocked)" data-i18n-aria-label="allowlist_title"></textarea>
       <button id="reset-allowlist" type="button" data-i18n="common_restoreDefaults">Restore defaults</button>
     </details>
 
     <section class="rules-bar">
       <button id="toggle-all" type="button" data-i18n="options_collapseAll">Collapse all</button>
+      <input
+        id="rule-filter"
+        class="rule-filter"
+        type="search"
+        placeholder="Filter rules…"
+        aria-label="Filter rules"
+        data-i18n-placeholder="options_filterRules"
+        data-i18n-aria-label="options_filterRules"
+      />
+      <span id="rule-filter-count" class="rule-filter-count" aria-live="polite"></span>
       <span class="spacer"></span>
       <button id="export" type="button" data-i18n="options_export">Export…</button>
-      <button id="import" type="button" data-i18n="options_import">Import…</button>
-      <input id="import-file" type="file" accept="application/json,.json" hidden />
+      <button id="import" type="button" title="Import rules (.json) or Thunderbird msgFilterRules.dat" data-i18n="options_import" data-i18n-title="options_importTitle">Import…</button>
+      <input id="import-file" type="file" accept="application/json,.json,.dat" hidden />
     </section>
 
     <section id="rules"></section>
@@ -78,14 +88,15 @@
       <p class="allowlist-hint" data-i18n="diag_hint">
         If something does not behave as expected, send this report along with your message. It
         lists your Thunderbird version, the shape of each rule, and what recent runs did.
-        Addresses, domains, patterns and folder names are left out unless you tick the box below.
+        Addresses, domains, patterns, folder names and rule names are left out unless you tick the
+        box below.
         What you see here is exactly what will be shared.
       </p>
       <label class="toggle" data-i18n="diag_includeValues">
         <input id="diag-values" type="checkbox" /> Include rule values (addresses, domains,
-        patterns, folders)
+        patterns, folders, rule names)
       </label>
-      <textarea id="diag-report" rows="14" readonly spellcheck="false"></textarea>
+      <textarea id="diag-report" rows="14" readonly spellcheck="false" aria-label="Diagnostics" data-i18n-aria-label="diag_title"></textarea>
       <div class="diag-actions">
         <button id="diag-copy" type="button" data-i18n="diag_copy">Copy report</button>
         <button id="diag-save" type="button" data-i18n="diag_save">Save report…</button>
@@ -262,13 +273,35 @@
         <input class="rule-id" type="hidden" />
         <div class="rule-head">
           <button class="rule-collapse" type="button" aria-expanded="true" title="Collapse or expand this rule" data-i18n-title="rule_collapseTitle">▾</button>
-          <input class="rule-name" type="text" placeholder="Rule name" data-i18n-placeholder="rule_namePlaceholder" />
+          <input class="rule-name" type="text" placeholder="Rule name" aria-label="Rule name" data-i18n-placeholder="rule_namePlaceholder" data-i18n-aria-label="rule_namePlaceholder" />
           <label class="toggle" data-i18n="rule_enabled"><input class="rule-enabled" type="checkbox" checked /> enabled</label>
+          <span class="rule-order-btns">
+            <button class="move-up rule-icon-btn" type="button" title="Move rule up" aria-label="Move rule up" data-i18n-title="rule_moveUp" data-i18n-aria-label="rule_moveUp">↑</button>
+            <button class="move-down rule-icon-btn" type="button" title="Move rule down" aria-label="Move rule down" data-i18n-title="rule_moveDown" data-i18n-aria-label="rule_moveDown">↓</button>
+          </span>
+          <button class="dup-rule" type="button" title="Create a copy of this rule" data-i18n="rule_duplicate" data-i18n-title="rule_duplicateTitle">Duplicate</button>
+          <button class="test-rule" type="button" title="Preview which messages match without moving, tagging, or deleting anything" data-i18n="rule_test" data-i18n-title="rule_testTitle">Test</button>
           <button class="run-rule" type="button" title="Run only this rule now, on every message in its folders" data-i18n="rule_run" data-i18n-title="rule_runTitle">Run</button>
           <button class="del-rule danger" type="button" data-i18n="rule_delete">Delete</button>
         </div>
+        <!-- Quiet status line: last run time, matched count, and any warnings. Visible even when collapsed. -->
+        <p class="rule-meta">
+          <span class="rule-meta-text"></span>
+          <span class="rule-meta-warn hidden"></span>
+          <button class="rule-meta-grant rule-meta-grant-book hidden" type="button" data-i18n="cond_allowBookAccess">Allow address book access…</button>
+          <button class="rule-meta-grant rule-meta-grant-dns hidden" type="button" data-i18n="cond_allowDnsAccess">Allow DNS server access…</button>
+        </p>
         <!-- One-line digest, shown in place of the body while collapsed. -->
         <p class="rule-summary"></p>
+        <!-- Dry-run preview results (shown after pressing Test). -->
+        <div class="test-results hidden" aria-live="polite">
+          <div class="test-results-head">
+            <span class="test-results-summary"></span>
+            <button class="test-results-close" type="button" title="Close preview" aria-label="Close preview" data-i18n-title="test_close" data-i18n-aria-label="test_close">×</button>
+          </div>
+          <p class="test-results-note hidden"></p>
+          <ul class="test-results-list"></ul>
+        </div>
 
         <div class="rule-body">
         <div class="row">
@@ -292,7 +325,7 @@
 
         <div class="row">
           <span class="lbl" data-i18n="rule_match">Match</span>
-          <select class="rule-match">
+          <select class="rule-match" aria-label="Match" data-i18n-aria-label="rule_match">
             <option value="any" data-i18n="rule_matchAny">any of the conditions (OR)</option>
             <option value="all" data-i18n="rule_matchAll">all of the conditions (AND)</option>
           </select>
@@ -303,6 +336,13 @@
 
         <div class="actions"></div>
         <button class="add-action" type="button" data-i18n="rule_addAction">+ Add action</button>
+
+        <div class="row stop-row">
+          <span class="lbl"></span>
+          <label class="toggle" title="Applies to later rules in the same run; does not affect single-rule Run or independent rule schedules" data-i18n="rule_stopProcessing" data-i18n-title="rule_stopProcessingTitle">
+            <input class="rule-stop" type="checkbox" /> Stop running later rules on matched messages
+          </label>
+        </div>
 
         <!-- Off by default: a rule runs on the timer at the top of the page. -->
         <div class="row schedule">
@@ -334,21 +374,32 @@
       <div class="action">
         <span class="lbl" data-i18n="action_then">Then</span>
         <!-- Options are rendered from src/actions.js (single source of truth). -->
-        <select class="action-type"></select>
-        <select class="action-folder hidden"></select>
+        <select class="action-type" aria-label="Action" data-i18n-aria-label="action_typeLabel"></select>
+        <select class="action-folder hidden" aria-label="Destination folder" data-i18n-aria-label="action_folderLabel"></select>
         <!-- Shown only for the tag action. Without access, the button asks for
              the optional messagesTagsList permission instead. -->
-        <select class="action-tag hidden"></select>
+        <select class="action-tag hidden" aria-label="tag" data-i18n-aria-label="field_tag"></select>
         <button class="action-tag-grant hidden" type="button" data-i18n="common_allowTagAccess">Allow tag access…</button>
-        <button class="del-action danger" type="button">×</button>
+        <button class="del-action danger" type="button" aria-label="Remove this action" data-i18n-aria-label="action_remove">×</button>
         <p class="action-hint"></p>
       </div>
     </template>
 
     <template id="condition-template">
       <div class="condition">
-        <select class="cond-field"></select>
-        <select class="cond-op">
+        <select class="cond-field" aria-label="Field" data-i18n-aria-label="cond_fieldLabel"></select>
+        <!-- Shown only when "Custom header…" is chosen in the field list. -->
+        <input
+          class="cond-custom-header hidden"
+          type="text"
+          placeholder="e.g. List-Unsubscribe"
+          spellcheck="false"
+          autocomplete="off"
+          aria-label="Custom header name"
+          data-i18n-placeholder="cond_customHeaderPlaceholder"
+          data-i18n-aria-label="cond_customHeaderLabel"
+        />
+        <select class="cond-op" aria-label="Operator" data-i18n-aria-label="cond_operatorLabel">
           <option value="contains" data-i18n="op_contains">contains</option>
           <option value="is" data-i18n="op_is">is</option>
           <option value="startsWith" data-i18n="op_startsWith">starts with</option>
@@ -360,6 +411,9 @@
           <!-- For the age field only. -->
           <option value="olderThan" class="op-age" data-i18n="op_olderThan">older than</option>
           <option value="newerThan" class="op-age" data-i18n="op_newerThan">newer than</option>
+          <!-- For the size field only. -->
+          <option value="largerThan" class="op-size" data-i18n="op_largerThan">larger than</option>
+          <option value="smallerThan" class="op-size" data-i18n="op_smallerThan">smaller than</option>
           <!-- For the read, star, and junk fields only. The text is set for
                the field: "is read" and "is unread", and so on. -->
           <option value="isOn" data-i18n="op_isOn">is</option>
@@ -373,20 +427,26 @@
           <option value="authPasses" data-i18n="op_authPasses">passes</option>
         </select>
         <label class="toggle" data-i18n="cond_not"><input class="cond-negate" type="checkbox" /> not</label>
-        <input class="cond-value" type="text" placeholder="value" data-i18n-placeholder="cond_valuePlaceholder" />
+        <input class="cond-value" type="text" placeholder="value" aria-label="value" data-i18n-placeholder="cond_valuePlaceholder" data-i18n-aria-label="cond_valuePlaceholder" />
         <!-- Shown only for the age field: a whole number of days. -->
-        <input class="cond-days hidden" type="number" min="1" step="1" placeholder="30" />
+        <input class="cond-days hidden" type="number" min="1" step="1" placeholder="30" aria-label="days" data-i18n-aria-label="cond_daysUnit" />
         <span class="cond-days-unit hidden" data-i18n="cond_daysUnit">days</span>
+        <!-- Shown only for the size field: a positive number in KB or MB. -->
+        <input class="cond-size hidden" type="number" min="0.1" step="any" placeholder="5" aria-label="size" data-i18n-aria-label="field_size" />
+        <select class="cond-size-unit hidden" aria-label="Size unit" data-i18n-aria-label="cond_sizeUnitLabel">
+          <option value="KB">KB</option>
+          <option value="MB">MB</option>
+        </select>
         <!-- Shown only for the inAddressBook operator. Without access, the
              button asks for the optional addressBooks permission instead. -->
-        <select class="cond-book hidden"></select>
+        <select class="cond-book hidden" aria-label="Address book" data-i18n-aria-label="cond_bookLabel"></select>
         <button class="cond-book-grant hidden" type="button" data-i18n="cond_allowBookAccess">Allow address book access…</button>
         <!-- Shown only for the tag field. Without access, the button asks for
              the optional messagesTagsList permission instead. -->
-        <select class="cond-tag hidden"></select>
+        <select class="cond-tag hidden" aria-label="tag" data-i18n-aria-label="field_tag"></select>
         <button class="cond-tag-grant hidden" type="button" data-i18n="common_allowTagAccess">Allow tag access…</button>
         <!-- Shown only for the priority field. -->
-        <select class="cond-priority hidden">
+        <select class="cond-priority hidden" aria-label="priority" data-i18n-aria-label="field_priority">
           <option value="highest" data-i18n="priority_highest">Highest</option>
           <option value="high" data-i18n="priority_high">High</option>
           <option value="normal" data-i18n="priority_normal">Normal</option>
@@ -394,20 +454,22 @@
           <option value="lowest" data-i18n="priority_lowest">Lowest</option>
         </select>
         <!-- Shown only for the authentication field. -->
-        <select class="cond-auth hidden">
+        <select class="cond-auth hidden" aria-label="authentication" data-i18n-aria-label="field_auth">
           <option value="spf">SPF</option>
           <option value="dkim">DKIM</option>
           <option value="dmarc">DMARC</option>
         </select>
         <button class="cond-auth-grant hidden" type="button" data-i18n="cond_allowDnsAccess">Allow DNS server access…</button>
-        <button class="del-cond danger" type="button">×</button>
+        <button class="del-cond danger" type="button" aria-label="Remove this condition" data-i18n-aria-label="cond_remove">×</button>
         <!-- Shown only for the domainInList operator: one domain per line. -->
         <textarea
           class="cond-domains hidden"
           rows="6"
           spellcheck="false"
           placeholder="One domain per line, e.g. evil.com&#10;Subdomains are matched automatically."
+          aria-label="Domains, one per line"
           data-i18n-placeholder="cond_domainsPlaceholder"
+          data-i18n-aria-label="cond_domainsLabel"
         ></textarea>
         <!-- Shown only for the nameShowsOtherAddress operator. -->
         <p class="cond-hint hidden" data-i18n-rich="cond_nameHint">
@@ -446,6 +508,13 @@
           every 30 minutes (see <b>Advanced</b>). So after you star, tag, or read an
           older message, the rule can take that long to act on it.
           <b>Run</b> checks every message at once.
+        </p>
+        <!-- Shown only for a custom header field. -->
+        <p class="cond-custom-header-hint cond-hint hidden" data-i18n-rich="cond_customHeaderHint">
+          Enter any email header name, such as <code>List-Unsubscribe</code>,
+          <code>X-Spam-Status</code>, or <code>Return-Path</code>. To read it, the
+          add-on downloads the headers of each message, so this check is slower than
+          the built-in fields.
         </p>
       </div>
     </template>
